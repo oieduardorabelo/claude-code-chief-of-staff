@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -508,5 +509,125 @@ func TestLessons(t *testing.T) {
 	}
 	if !strings.Contains(m.listLessonsText(""), l.ID) {
 		t.Fatal("list should show the lesson")
+	}
+}
+
+func TestHistoryMining(t *testing.T) {
+	cd := tempHomes(t)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, "Makefile"), []byte("test:\n"), 0o644) // a project folder, not a container
+	tr := func(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+	user := func(text string) string {
+		b, _ := json.Marshal(map[string]any{"type": "user", "cwd": repo, "message": map[string]any{"role": "user", "content": text}})
+		return string(b)
+	}
+	asst := func(id, cmd string) string {
+		b, _ := json.Marshal(map[string]any{"type": "assistant", "cwd": repo, "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": cmd}}}}})
+		return string(b)
+	}
+	result := func(id string, isErr bool) string {
+		b, _ := json.Marshal(map[string]any{"type": "user", "cwd": repo, "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": id, "is_error": isErr}}}})
+		return string(b)
+	}
+	os.MkdirAll(filepath.Join(cd, "projects", "p"), 0o755)
+	os.WriteFile(filepath.Join(cd, "projects", "p", "s1.jsonl"), []byte(tr(
+		user("please never run git commands without asking"),
+		asst("a", "make test"), result("a", false),
+		asst("b", "npm test"), result("b", true),
+		user("no, use make test instead of npm"),
+	)), 0o600)
+
+	sigs := map[string]*signals{}
+	readSignals(filepath.Join(cd, "projects", "p", "s1.jsonl"), sigs)
+	s := sigs[repo]
+	if s == nil || len(s.rules) != 1 || len(s.fixes) != 1 || s.commands["make test"] != 1 || s.commands["npm test"] != 0 {
+		t.Fatalf("signals: %+v", s)
+	}
+
+	var prompts []string
+	askHaiku = func(p string) ([]candidate, error) {
+		prompts = append(prompts, p)
+		if strings.Contains(p, "one repository") {
+			return []candidate{{Text: "Run tests with make test.", Why: "npm test failed"}}, nil
+		}
+		return []candidate{{Text: "Ask before any git command.", Why: "said so"}}, nil
+	}
+	defer func() { askHaiku = askHaikuCLI }()
+	cs, h, err := mineHistory(false, nil, io.Discard)
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("candidates: %+v %v", cs, err)
+	}
+	h.save()
+	if cs2, _, _ := mineHistory(false, nil, io.Discard); len(cs2) != 0 {
+		t.Fatal("second run should read nothing new")
+	}
+
+	st, _ := OpenStore()
+	m := newModel(st)
+	for _, c := range cs {
+		if _, err := m.learnCandidate(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := st.Repo(repo)
+	if r == nil || len(m.LessonsIn("repo:"+r.ID)) != 1 || len(m.LessonsIn("user")) != 1 {
+		t.Fatal("history lessons not stored in the right scopes")
+	}
+	if !strings.Contains(prompts[0]+prompts[1], `"no, use make test instead of npm"`) {
+		t.Fatal("corrections should reach the prompt")
+	}
+}
+
+func TestRetroAskedOnce(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	st.AddStream("s", "", "", 2)
+	tk, _ := st.AddTask("s", "x", "")
+	a := &Agent{ID: newUUID(), Role: "worker", Task: tk.ID}
+	st.AddAgentRec(a)
+	p, err := startPaneCmd(&Session{ID: a.ID}, os.TempDir(), 20, 5, "sleep", "5")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer p.close()
+	m.panes[a.ID] = p
+	m.maybeRetro(tk.ID)
+	if len(m.queue[a.ID]) != 0 {
+		t.Fatal("no retro before the task is done")
+	}
+	st.SetTask(tk.ID, "done", "")
+	m.maybeRetro(tk.ID)
+	m.maybeRetro(tk.ID)
+	if len(m.queue[a.ID]) != 1 || !strings.Contains(m.queue[a.ID][0].Text, "learn()") {
+		t.Fatalf("retro should be asked exactly once: %d", len(m.queue[a.ID]))
+	}
+}
+
+func TestProjectFolderAndClaudeMdFilter(t *testing.T) {
+	cd := tempHomes(t)
+	plain := t.TempDir()
+	if projectFolder(plain) || projectFolder(home()) {
+		t.Fatal("an empty folder or home is not a project")
+	}
+	os.WriteFile(filepath.Join(plain, "go.mod"), []byte("module x\n"), 0o644)
+	if !projectFolder(plain) {
+		t.Fatal("a folder with go.mod is a project")
+	}
+	os.WriteFile(filepath.Join(cd, "CLAUDE.md"), []byte("## Git\n\nNever proactively commit, push, or run Git commands\n"), 0o644)
+	if !alreadyInstructed("Never run git commands, commit or push unless asked.", "user") {
+		t.Fatal("a lesson repeating CLAUDE.md should be dropped")
+	}
+	if alreadyInstructed("Run tests with make test.", "user") {
+		t.Fatal("an unrelated lesson must be kept")
+	}
+}
+
+func TestParseDryRun(t *testing.T) {
+	cs := parseDryRun("[user] Check before answering.\n    why: corrected twice\n[repo:/x/y] Run make test.\n    why: npm test fails\n")
+	if len(cs) != 2 || cs[0].Scope != "user" || cs[1].Scope != "repo:/x/y" || cs[1].Why != "npm test fails" {
+		t.Fatalf("%+v", cs)
 	}
 }

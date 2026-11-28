@@ -225,6 +225,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
+		defer c.m.maybeRetro(t.ID) // after this report turn, ask for lessons
 		// the chief hears about every report; without a chief the board
 		// and inbox already show blocked and done tasks
 		if chief := c.m.chiefID(); chief != "" {

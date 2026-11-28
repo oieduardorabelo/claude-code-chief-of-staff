@@ -30,6 +30,7 @@ const usage = `cccos — Claude Code Chief of Staff
   cccos rename <target> <name>          worker, task, stream or session; synced to Claude
   cccos learn <scope> <text> [-why W]  keep a lesson: user, repo:<name>, stream:<id>, role:<name>
   cccos lessons [scope]                 list lessons (ids, source, date)
+  cccos learn-history [-dry-run] [-all] [-apply F]  learn from past sessions
   cccos export [-o file] [-days N]      board and journal as markdown
   cccos sessions                        list all Claude sessions
 
@@ -43,6 +44,8 @@ func main() {
 				noChief = true
 			case "-no-mouse":
 				noMouse = true
+			case "-no-history":
+				noHistory = true
 			default:
 				fmt.Fprintf(os.Stderr, "cccos: unknown flag %s\n\n%s\n", a, usage)
 				os.Exit(2)
@@ -77,6 +80,8 @@ func main() {
 		err = cmdRequest(os.Args[2:])
 	case "learn":
 		err = cmdLearn(os.Args[2:])
+	case "learn-history":
+		err = cmdLearnHistory(os.Args[2:])
 	case "lessons":
 		err = cmdLessons(os.Args[2:])
 	case "link":

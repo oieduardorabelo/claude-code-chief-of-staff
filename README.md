@@ -109,6 +109,12 @@ The team learns as it works. When a worker finds a durable fact (how to run the 
 
 Repo lessons go into Claude's memory on purpose: plain `claude` in that repo knows them too, even without `cccos`, and nothing is written into the repo. `cccos` only touches its own `cccos-*` files and its own lines in `MEMORY.md`.
 
+Lessons come from three places:
+
+- **While working:** agents call `learn` when they hit something worth keeping.
+- **When a task ends:** its worker gets one short question ("anything a future worker should know?") and records up to three lessons.
+- **From your history:** `cccos` reads your past Claude transcripts locally, keeps only the signals (rules you stated, your corrections, commands that worked, each with its date), and asks Haiku for a few lessons per project plus your general preferences. Newer signals win over older ones, one-off instructions are skipped, and anything already in your `CLAUDE.md` is dropped. Folders like `~/Desktop` that hold many unrelated things only count toward your general preferences. This runs in the background at most once a day, and only reads new or changed sessions (`cccos -no-history` turns it off; `cccos learn-history -dry-run` shows what it would add).
+
 Lessons are added automatically. Review them in view `5`: `e` edit, `E` open in `$EDITOR`, `d` delete, `u` undo, `a` add. `p p` copies a repo lesson into the repo's `CLAUDE.md`, for facts your whole team should share; that is the only way a lesson reaches a repo, and it's always your action. The inbox shows one `📘` digest for new lessons instead of one item each. The files are plain markdown, so you can also edit them in any editor.
 
 ## Views and keys
@@ -141,7 +147,7 @@ In the right pane every key goes to Claude, except `ctrl+]`. The mouse wheel scr
 The same actions are available from a shell. Agents use these too.
 
 ```
-cccos [-no-chief] [-no-mouse]          open the cockpit
+cccos [-no-chief] [-no-mouse] [-no-history]  open the cockpit
 cccos board                            print the board
 cccos request add <title> [-text T] [-source S] [-link REF]...
 cccos stream add <name> [-repo DIR]... [-goal G] [-p 1|2|3] [-link REF]... [-none]
@@ -154,6 +160,7 @@ cccos adopt <session id> [task]        make a past Claude session a worker
 cccos rename <worker|task|stream|session> <name>
 cccos learn <scope> <text> [-why W]    keep a lesson (user, repo:<name>, stream:<id>, role:<name>)
 cccos lessons [scope]                  list lessons
+cccos learn-history [-dry-run] [-all]  learn from your past Claude sessions
 cccos export [-o file] [-days N]       board and journal as markdown
 cccos sessions                         list all Claude sessions
 ```

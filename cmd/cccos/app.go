@@ -114,6 +114,7 @@ type model struct {
 	lessonUndo []lessonChange   // recent lesson edits, for u (undo)
 	lcur2      int              // lessons view cursor
 	newLessons int              // lessons added since you last looked
+	retroAsked map[string]bool  // tasks whose worker was asked for lessons
 	panes      map[string]*pane // claude sessions running inside cccos, by session id
 	active     *pane            // pane shown on the right
 	focusPane  bool             // keys go to the active pane
@@ -133,7 +134,7 @@ func newModel(st *Store) model {
 	return model{loading: true, filter: ti, preview: true, here: here, home: home(), exe: exe,
 		store: st, panes: map[string]*pane{}, live: map[string]*liveState{},
 		seen: map[string]time.Time{}, dismissed: map[string]bool{}, started: time.Now(),
-		queue: map[string][]*message{}}
+		queue: map[string][]*message{}, retroAsked: map[string]bool{}}
 }
 
 func loadCmd() tea.Msg {
@@ -162,6 +163,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.resumeAgents()
+			return m, m.historyCmd()
 		}
 		return m, nil
 
@@ -202,6 +204,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.err
 		m.all = msg.ss
 		m.refilter()
+		return m, nil
+
+	case historyMsg:
+		n := 0
+		for _, c := range msg.cands {
+			if out, err := m.learnCandidate(c); err == nil && strings.HasPrefix(out, "learned") {
+				n++
+			}
+		}
+		msg.h.save()
+		m.refreshLessonCount()
+		if n > 0 {
+			m.status = fmt.Sprintf("learned %d lessons from your past sessions · 5 to review", n)
+		}
 		return m, nil
 
 	case editorDoneMsg:

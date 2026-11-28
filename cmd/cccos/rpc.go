@@ -94,7 +94,11 @@ var handlers = map[string]handler{
 		if err := json.Unmarshal(p, &a); err != nil {
 			return nil, err
 		}
-		return c.store.SetTask(a.ID, a.Status, a.Note)
+		t, err := c.store.SetTask(a.ID, a.Status, a.Note)
+		if err == nil && c.m != nil {
+			c.m.maybeRetro(t.ID)
+		}
+		return t, err
 	},
 	"delete": func(c *rpcCtx, p json.RawMessage) (any, error) {
 		var a struct{ Kind, ID string }
