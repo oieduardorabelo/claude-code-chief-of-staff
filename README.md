@@ -10,7 +10,7 @@ With five Claude tabs open, you keep checking which one is stuck waiting on you.
 
 ## Requirements
 
-- macOS or Linux. Windows won't work, because `cccos` needs Unix pseudo-terminals.
+- macOS or Linux. On Windows, use WSL (see below): `cccos` needs Unix pseudo-terminals.
 - [Claude Code](https://code.claude.com/docs) installed as `claude` on your `PATH`, and logged in
 - Go 1.24 or newer, to build
 
@@ -26,6 +26,16 @@ or from a clone:
 git clone https://github.com/oieduardorabelo/claude-code-chief-of-staff
 cd claude-code-chief-of-staff && go install ./cmd/cccos
 ```
+
+### Windows (WSL)
+
+Run `cccos` inside [WSL](https://learn.microsoft.com/windows/wsl/install), where it is a normal Linux program:
+
+1. Install Claude Code inside your WSL distro and log in there. `cccos` starts the `claude` it finds in WSL, not a Windows one.
+2. Install Go in WSL, then `go install` as below.
+3. Run `cccos` in Windows Terminal. Mouse, scrolling and colors work there.
+
+Keep your projects in the WSL file system (for example `~/code`), not under `/mnt/c`: file access from WSL is faster there. Copying a session id with `y` uses `clip.exe`, so it lands in the Windows clipboard.
 
 ## Quick start
 

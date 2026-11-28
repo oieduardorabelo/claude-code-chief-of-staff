@@ -545,6 +545,8 @@ func copyText(s string) error {
 		cmd = exec.Command("wl-copy")
 	case hasBin("xclip"):
 		cmd = exec.Command("xclip", "-selection", "clipboard")
+	case hasBin("clip.exe"): // WSL: the Windows clipboard
+		cmd = exec.Command("clip.exe")
 	default:
 		return fmt.Errorf("no clipboard tool found")
 	}
