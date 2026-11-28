@@ -19,3 +19,31 @@ jobs:
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - run: go build -o cccos ./cmd/cccos
+
+  # cccos on Windows runs inside WSL: build and test it there
+  wsl:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Vampire/setup-wsl@v7.2.0
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: 2
+          additional-packages: git curl ca-certificates
+      - name: test inside WSL
+        shell: wsl-bash {0}
+        run: |
+          set -eu
+          uname -a
+          grep -i microsoft /proc/version   # really in WSL
+          GOV=$(awk '/^go /{print $2}' go.mod)
+          mkdir -p ~/sdk
+          curl -fsSL "https://go.dev/dl/go${GOV}.linux-amd64.tar.gz" | tar -C ~/sdk -xz
+          export PATH="$HOME/sdk/go/bin:$PATH"
+          go version
+          # work in WSL's own file system, as the README recommends
+          rm -rf ~/src && mkdir -p ~/src && cp -r . ~/src/cccos && cd ~/src/cccos
+          go vet ./...
+          go test -count=1 ./...
+          go build -o cccos ./cmd/cccos
+          ./cccos help | head -1
