@@ -12,9 +12,23 @@ With five Claude tabs open, you keep checking which one is stuck waiting on you.
 
 - macOS or Linux. On Windows, use WSL (see below): `cccos` needs Unix pseudo-terminals.
 - [Claude Code](https://code.claude.com/docs) installed as `claude` on your `PATH`, and logged in
-- Go 1.24 or newer, to build
+- Go 1.24 or newer, only if you build it yourself
 
 ## Install
+
+**Prebuilt binary** (macOS and Linux, including WSL), from [Releases](https://github.com/oieduardorabelo/claude-code-chief-of-staff/releases):
+
+```sh
+os=$(uname -s | tr A-Z a-z); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+tag=$(curl -fsSL https://api.github.com/repos/oieduardorabelo/claude-code-chief-of-staff/releases/latest | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)
+curl -fsSL "https://github.com/oieduardorabelo/claude-code-chief-of-staff/releases/download/$tag/cccos_${tag}_${os}_${arch}.tar.gz" | tar -xz
+sudo mv "cccos_${tag}_${os}_${arch}/cccos" /usr/local/bin/   # or anywhere on your PATH
+cccos version
+```
+
+Each release has a `checksums.txt` to verify the download.
+
+**With Go** (1.24 or newer):
 
 ```sh
 go install github.com/oieduardorabelo/claude-code-chief-of-staff/cmd/cccos@latest
@@ -32,7 +46,7 @@ cd claude-code-chief-of-staff && go install ./cmd/cccos
 Run `cccos` inside [WSL](https://learn.microsoft.com/windows/wsl/install), where it is a normal Linux program:
 
 1. Install Claude Code inside your WSL distro and log in there. `cccos` starts the `claude` it finds in WSL, not a Windows one.
-2. Install Go in WSL, then `go install` as below.
+2. Install `cccos` inside WSL with the prebuilt Linux binary or `go install`, as below.
 3. Run `cccos` in Windows Terminal. Mouse, scrolling and colors work there.
 
 Keep your projects in the WSL file system (for example `~/code`), not under `/mnt/c`: file access from WSL is faster there. Copying a session id with `y` uses `clip.exe`, so it lands in the Windows clipboard.

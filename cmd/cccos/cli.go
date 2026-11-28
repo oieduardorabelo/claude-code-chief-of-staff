@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -34,8 +35,12 @@ const usage = `cccos — Claude Code Chief of Staff
   cccos learn-history [-dry-run] [-all] [-apply F]  learn from past sessions
   cccos export [-o file] [-days N]      board and journal as markdown
   cccos sessions                        list all Claude sessions
+  cccos version                         print the version
 
 State lives in ~/.cccos (override with CCCOS_HOME).`
+
+// version is set at release time (-ldflags "-X main.version=v1.2.3").
+var version = "dev"
 
 func main() {
 	if len(os.Args) < 2 || strings.HasPrefix(os.Args[1], "-no-") {
@@ -91,6 +96,8 @@ func main() {
 		err = cmdLink(os.Args[2:])
 	case "sessions", "list", "-list":
 		err = cmdSessions()
+	case "version", "-v", "--version":
+		fmt.Println("cccos", currentVersion())
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 	default:
@@ -539,4 +546,16 @@ func cmdMerge(args []string) error {
 	}
 	fmt.Println(out)
 	return nil
+}
+
+// currentVersion is the release stamp, or the module version Go recorded
+// for go install builds.
+func currentVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return version
 }
