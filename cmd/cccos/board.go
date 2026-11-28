@@ -10,6 +10,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -381,7 +383,7 @@ func (m model) boardView() string {
 	}
 	info := sDim.Render(fmt.Sprintf("  %d streams · %d open tasks · ", len(m.store.Streams), open)) +
 		sBusy.Render(fmt.Sprintf("%d running", running))
-	b.WriteString(m.tabs() + info + "\n\n")
+	b.WriteString(m.header(info) + "\n\n")
 
 	lh := m.bListH()
 	n := 0
@@ -440,6 +442,15 @@ func (m model) boardRow(r brow, sel bool, w int) string {
 		right = m.agentState(r.a) + sDim.Render(" "+ago(r.a.Created))
 	}
 	rw := runewidth.StringWidth(stripANSI(right))
+	if need := lipgloss.Width(left); w-rw-2 < need {
+		// keep the left part (name, priority, status) whole; cut the right
+		maxR := w - need - 2
+		if maxR < 6 {
+			maxR = 6
+		}
+		right = ansi.Truncate(right, maxR, "…")
+		rw = runewidth.StringWidth(stripANSI(right))
+	}
 	lw := w - rw - 2
 	line := fit(left, lw) + " " + right + " "
 	if sel {

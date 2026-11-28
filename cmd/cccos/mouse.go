@@ -35,6 +35,16 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if msg.Y == 0 && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+		if t := m.tabAt(msg.X); t >= 0 {
+			m.focusPane = false
+			m.tab = t
+			if t == viewLog {
+				m.events = readEvents(2000)
+			}
+			return m, nil
+		}
+	}
 	switch {
 	case msg.Button == tea.MouseButtonWheelUp:
 		m.scrollList(-1)

@@ -175,12 +175,14 @@ func startPaneCmd(s *Session, dir string, w, h int, name string, args ...string)
 	// child output -> emulator
 	go func() {
 		buf := make([]byte, 64*1024)
+		var osc oscTitleFilter
 		for {
 			n, err := f.Read(buf)
 			if n > 0 {
 				p.trackModes(buf[:n])
+				data := osc.feed(buf[:n])
 				p.mu.Lock()
-				_, _ = p.emu.Write(buf[:n])
+				_, _ = p.emu.Write(data)
 				p.mu.Unlock()
 				p.wake()
 			}

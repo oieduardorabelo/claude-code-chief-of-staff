@@ -15,7 +15,9 @@ import (
 // tempHomes points cccos and claude at empty temp dirs.
 func tempHomes(t *testing.T) string {
 	t.Helper()
-	t.Setenv("COS_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("CCCOS_HOME", home) // checked first: must be set, or a user's real home leaks in
+	t.Setenv("COS_HOME", home)
 	cd := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", cd)
 	return cd
@@ -233,5 +235,43 @@ func TestExportEscapes(t *testing.T) {
 	md := exportMarkdown(st, readEvents(0), 0)
 	if !strings.Contains(md, `a \| b`) || !strings.Contains(md, `needs x \| y`) {
 		t.Fatalf("pipes not escaped:\n%s", md)
+	}
+}
+
+func TestOSCTitleFilter(t *testing.T) {
+	var f oscTitleFilter
+	in := "a\x1b]0;\xe2\x9c\xb3 my session\x07b\x1b]8;;https://x\x07link\x1b]8;;\x07\x1b]2;t\x1b\\c\x1b[1mB"
+	// split at every position: the result must not depend on read sizes
+	for cut := 0; cut <= len(in); cut++ {
+		f = oscTitleFilter{}
+		got := string(f.feed([]byte(in[:cut]))) + string(f.feed([]byte(in[cut:])))
+		want := "ab\x1b]8;;https://x\x07link\x1b]8;;\x07c\x1b[1mB"
+		if got != want {
+			t.Fatalf("cut %d: got %q want %q", cut, got, want)
+		}
+	}
+}
+
+func TestTabClick(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	m.width = 120
+	for _, c := range []struct{ x, want int }{{0, -1}, {7, 0}, {13, 0}, {14, -1}, {17, 1}, {30, 2}, {40, 3}} {
+		if got := m.tabAt(c.x); got != c.want {
+			t.Errorf("tabAt(%d) = %d, want %d (header %q)", c.x, got, c.want, stripANSI(m.tabs()))
+		}
+	}
+}
+
+// Tests must never touch a real cccos home, even when CCCOS_HOME is set.
+func TestHomeIsolated(t *testing.T) {
+	real := os.Getenv("CCCOS_HOME")
+	tempHomes(t)
+	if cosHome() == real && real != "" {
+		t.Fatal("tests would write into the real CCCOS_HOME")
+	}
+	if !strings.HasPrefix(cosHome(), os.TempDir()) && !strings.Contains(cosHome(), "Test") {
+		t.Fatalf("test home is not a temp dir: %s", cosHome())
 	}
 }

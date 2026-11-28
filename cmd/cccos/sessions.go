@@ -273,7 +273,7 @@ func (m model) listView() string {
 			live++
 		}
 	}
-	hdr := m.tabs()
+	hdr := ""
 	info := fmt.Sprintf("  %d/%d shown · %s live · sort: %s", len(m.view), len(m.all),
 		sLive.Render(fmt.Sprint(live)), sortNames[m.sortMode])
 	if m.liveOnly {
@@ -285,7 +285,7 @@ func (m model) listView() string {
 	if m.loading {
 		info += " · scanning…"
 	}
-	b.WriteString(hdr + sDim.Render(info) + "\n")
+	b.WriteString(hdr + m.header(sDim.Render(info)) + "\n")
 
 	// filter line
 	if m.filtering || m.filter.Value() != "" {

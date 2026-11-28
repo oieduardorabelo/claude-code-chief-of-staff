@@ -213,6 +213,9 @@ func (m *model) resumeAgents() {
 		if !a.Resume || a.Role == "chief" {
 			continue
 		}
+		if t := m.store.Task(a.Task); t != nil && (t.Status == "done" || t.Status == "dropped") {
+			continue // finished: nothing to resume it for
+		}
 		if _, err := os.Stat(a.Dir); err != nil {
 			continue
 		}

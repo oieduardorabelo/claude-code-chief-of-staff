@@ -4,17 +4,7 @@ A chief of staff for your Claude Code sessions. The command is `cccos`.
 
 `cccos` is a terminal cockpit for running many [Claude Code](https://code.claude.com/docs) sessions at once. The left side is a board of work streams, their tasks, and the agents doing them. The right side shows one live session, and you can type into it. A "chief" agent turns what you ask for into tasks, starts worker agents, answers their questions, and only comes to you for decisions that are yours.
 
-```
-┌ cccos  1 board │ 2 sessions │ 3 inbox ◆1 │ 4 log ────┬ ★ chief                       ● working ┐
-│ ★ chief                               ● working     │                                          │
-│ ▾ web-app P1                     1/3  ~/code/web    │   the chief's live Claude session;       │
-│   ✓ t1 push repo to GitHub                   done   │   type here like in any terminal         │
-│   ◐ t2 add CI                               doing   │                                          │
-│       ⚙ web-app · add CI              ● working     │                                          │
-│   ⏸ t3 fix flaky orders test              blocked   │                                          │
-│       ⚙ w-91c0                        ◆ needs you   │                                          │
-└─────────────────────────────────────────────────────┴──────────────────────────────────────────┘
-```
+![cccos: the board on the left, the chief on the right, getting a report from a worker](docs/screenshots/01-board.png)
 
 With five Claude tabs open, you keep checking which one is stuck waiting on you. In `cccos`, every agent is a normal interactive `claude` process. You can watch any of them, type to any of them, and resume any of them later with plain `claude --resume`.
 
@@ -52,6 +42,22 @@ cccos
 
 The chief is optional. Run `cccos -no-chief` and create streams, tasks and workers yourself from the board.
 
+## Screenshots
+
+The inbox only lists what needs you. Here the chief asks a question before it starts the last task:
+
+![the inbox with a question from the chief](docs/screenshots/02-inbox.png)
+
+Open any worker to see its session. This one wrote `refund()` with tests and reported back:
+
+![a worker session open on the right](docs/screenshots/03-worker.png)
+
+The log keeps the whole story: requests, workers starting, reports, restarts and stops.
+
+![the event log](docs/screenshots/04-log.png)
+
+These come from a real run. The chief got two rounds of requests for three small demo projects and did the rest.
+
 ## Concepts
 
 | | |
@@ -65,7 +71,7 @@ Workers report progress, ask questions and message each other through an MCP ser
 
 ## Views and keys
 
-`1` board · `2` sessions · `3` inbox · `4` log
+`1` board · `2` sessions · `3` inbox · `4` log, or click a tab in the header
 
 | key | does |
 |---|---|

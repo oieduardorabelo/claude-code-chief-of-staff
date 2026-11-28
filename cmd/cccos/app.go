@@ -138,7 +138,7 @@ func tick() tea.Cmd {
 	return tea.Tick(3*time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-func (m model) Init() tea.Cmd { return tea.Batch(loadCmd, tick()) }
+func (m model) Init() tea.Cmd { return tea.Batch(loadCmd, tick(), tea.SetWindowTitle("cccos")) }
 
 // ---------- update ----------
 
@@ -521,7 +521,8 @@ func (m model) tabs() string {
 	} else if n := len(m.inbox()); n > 0 {
 		inbox = fmt.Sprintf("3 inbox %d", n)
 	}
-	names := []string{"1 board", "2 sessions", inbox, "4 log"}
+	names := m.tabNames()
+	names[2] = inbox
 	var parts []string
 	for i, n := range names {
 		if i == m.tab {
@@ -531,6 +532,31 @@ func (m model) tabs() string {
 		}
 	}
 	return sTitle.Render("cccos") + "  " + strings.Join(parts, sDim.Render(" │ "))
+}
+
+func (m model) tabNames() []string { return []string{"1 board", "2 sessions", "3 inbox", "4 log"} }
+
+// tabAt is the view tab under column x of the header line, or -1.
+func (m model) tabAt(x int) int {
+	const prefix = "cccos  "
+	col := lipgloss.Width(prefix)
+	for i, label := range strings.Split(strings.TrimPrefix(stripANSI(m.tabs()), prefix), " │ ") {
+		w := lipgloss.Width(label)
+		if x >= col && x < col+w {
+			return i
+		}
+		col += w + lipgloss.Width(" │ ")
+	}
+	return -1
+}
+
+// header joins the tab line and info, dropping the info when it doesn't fit.
+func (m model) header(info string) string {
+	t := m.tabs()
+	if lipgloss.Width(t)+lipgloss.Width(info) <= m.width {
+		return t + info
+	}
+	return t
 }
 
 // footer is the status line, the ask prompt, or the given help.
@@ -561,7 +587,7 @@ func (m model) paneHeader() string {
 	} else {
 		hint = "tab focus "
 	}
-	return st.Render(pad(" "+m.active.s.DisplayTitle(), pw-len(hint)-bw)) + badge + sDim.Render(hint)
+	return st.Render(pad(" "+m.active.s.DisplayTitle(), pw-len(hint)-bw-1)) + " " + badge + sDim.Render(hint)
 }
 
 // fit pads or cuts an ANSI string to exactly w cells.
