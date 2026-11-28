@@ -1,0 +1,139 @@
+# cos
+
+A chief of staff for your Claude Code sessions.
+
+`cos` is a terminal cockpit for running many [Claude Code](https://code.claude.com/docs) sessions at once. The left side is a board of work streams, their tasks, and the agents doing them. The right side shows one live session, and you can type into it. A "chief" agent turns what you ask for into tasks, starts worker agents, answers their questions, and only comes to you for decisions that are yours.
+
+```
+┌ cos  1 board │ 2 sessions │ 3 inbox ◆1 │ 4 log ──────┬ ★ chief                       ● working ┐
+│ ★ chief                               ● working     │                                          │
+│ ▾ web-app P1                     1/3  ~/code/web    │   the chief's live Claude session;       │
+│   ✓ t1 push repo to GitHub                   done   │   type here like in any terminal         │
+│   ◐ t2 add CI                               doing   │                                          │
+│       ⚙ web-app · add CI              ● working     │                                          │
+│   ⏸ t3 fix flaky orders test              blocked   │                                          │
+│       ⚙ w-91c0                        ◆ needs you   │                                          │
+└─────────────────────────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+With five Claude tabs open, you keep checking which one is stuck waiting on you. In `cos`, every agent is a normal interactive `claude` process. You can watch any of them, type to any of them, and resume any of them later with plain `claude --resume`.
+
+## Requirements
+
+- macOS or Linux. Windows won't work, because `cos` needs Unix pseudo-terminals.
+- [Claude Code](https://code.claude.com/docs) installed as `claude` on your `PATH`, and logged in
+- Go 1.24 or newer, to build
+
+## Install
+
+```sh
+go install github.com/oieduardorabelo/cos@latest
+```
+
+or from a clone:
+
+```sh
+git clone https://github.com/oieduardorabelo/cos && cd cos && go install .
+```
+
+## Quick start
+
+```sh
+cos
+```
+
+1. The chief starts on the right. The first time, Claude asks whether you trust `~/.cos/chief`. Answer yes in the pane.
+2. Press `c` (or `tab`) to focus the chief, and say what you want, for example:
+   *"In ~/code/web, add a GitHub Actions CI and fix the flaky orders test."*
+3. The chief creates a stream and tasks, and starts a worker for each task. Watch them on the board.
+4. When something needs you, like a permission prompt or a question the chief can't answer, the inbox tab shows `3 inbox ◆1`. Press `3`, pick the item, and press `enter` to jump to that session.
+5. Ask the chief "brief me" at any time.
+
+The chief is optional. Run `cos -no-chief` and create streams, tasks and workers yourself from the board.
+
+## Concepts
+
+| | |
+|---|---|
+| **stream** | An area of work with a goal and a project directory, priority P1 (high) to P3. |
+| **task** | One finishable piece of work in a stream, with a brief a worker can follow alone. |
+| **worker** | A Claude session that `cos` runs in the stream's directory to do one task. It reports back with `cos` tools. |
+| **chief** | A Claude session that plans, delegates and coordinates. It lives in `~/.cos/chief`, not in your projects. |
+
+Workers report progress, ask questions and message each other through an MCP server that `cos` gives them. `cos` types each message into the receiving session once that session is idle. If you have unsent text in its input box, the message waits.
+
+## Views and keys
+
+`1` board · `2` sessions · `3` inbox · `4` log
+
+| key | does |
+|---|---|
+| `↑↓` `j k` · mouse wheel | move |
+| `enter` | open the selected session on the right (starts or resumes it) |
+| `tab` / `ctrl+]` · click | focus the right pane / back to the list |
+| `\` | hide or show the right pane (sessions keep running) |
+| `c` | the chief |
+| `n` / `a` / `w` | new stream / add a task / start a worker on the task |
+| `space` | change task status |
+| `m` | message the selected agent (in the inbox: reply) |
+| `r` | rename (also renames the Claude session) |
+| `A` (sessions view) | adopt a past Claude session as a worker |
+| `x x` / `D D` | stop a worker / delete a task or stream |
+| `q` | quit; running workers resume next time you start `cos` |
+
+In the right pane every key goes to Claude, except `ctrl+]`. The mouse wheel scrolls the session's history. To select text, hold `Shift` while dragging, or run `cos -no-mouse`. On a MacBook, `fn`+`↑`/`↓` is Page Up/Down.
+
+**Icons.** Agents: `★` chief, `⚙` worker, `◌` starting, `●` working, `○` idle, `◆` needs you, `○ stopped`. Tasks: `·` todo, `◐` doing, `⏸` blocked, `✓` done, `✗` dropped. Inbox: `◆` needs you, `?` question, `⏸` blocked, `✉` message, `✓` done.
+
+## Command line
+
+The same actions are available from a shell. Agents use these too.
+
+```
+cos [-no-chief] [-no-mouse]            open the cockpit
+cos board                              print the board
+cos stream add <name> [-dir D] [-goal G] [-p 1|2|3]
+cos task add <stream> <title> [-brief B]
+cos task set <task> <todo|doing|blocked|done|dropped> [-note N]
+cos worker start <task>                start a worker (cockpit must be running)
+cos msg <to> <text>                    message chief, a worker, or user
+cos adopt <session id> [task]          make a past Claude session a worker
+cos rename <worker|task|stream|session> <name>
+cos export [-o file] [-days N]         board and journal as markdown
+cos sessions                           list all Claude sessions
+```
+
+## How it works
+
+`cos` is one Go binary with several roles:
+
+- `cos` is the cockpit. It runs each Claude session on its own pseudo-terminal and draws it with the [charmbracelet/x/vt](https://github.com/charmbracelet/x) terminal emulator, so it behaves the same in Ghostty, iTerm2, Terminal.app or anything else.
+- `cos hook` receives [Claude Code hooks](https://code.claude.com/docs/en/hooks) for prompts, tool calls, stops and permission requests, and turns them into live states and inbox items.
+- `cos mcp` is the MCP server each agent gets. Workers have `report`, `ask_chief`, `message`, `board`. The chief also has `stream_create`, `task_create`, `task_update`, `worker_start`, `worker_send`, `worker_peek`, `worker_stop`, `rename` and `ask_user`.
+- The CLI and the hooks talk to the running cockpit over a unix socket (`~/.cos/cos.sock`).
+
+State lives in `~/.cos`, or wherever `COS_HOME` points. `state.json` holds the board and `events.jsonl` the journal.
+
+### What cos changes outside `~/.cos`
+
+- Sessions that `cos` starts get extra command-line flags. `--settings` adds the hooks, `--mcp-config` the `cos` tools, `--append-system-prompt` the agent's role, and `--allowedTools` lets them call the `cos` tools without asking. `--name` sets the session name. `cos` doesn't modify your `~/.claude` settings.
+- `cos` keeps session names in sync with Claude, so `claude --resume` shows the same names. For a running session it types `/rename <name>`. For a stopped one it appends to the transcript the same one-line `custom-title` record that `/rename` writes. It never edits or deletes anything else in `~/.claude`.
+
+## Things to know
+
+- Agents run with your normal Claude Code permission mode. The chief starts and messages workers on its own. Its prompt tells it to check with you before starting more than three workers, and before pushes, deploys, deletes, spending money or messaging people. That rule lives in the prompt. `cos` doesn't enforce it, so pick your permission mode with that in mind.
+- Every agent uses your Claude usage. An idle agent costs nothing.
+- Closing `cos` stops its agents. Next time you start it, `cos` resumes the ones that were running.
+- `shift+enter` arrives as plain `enter`. For a new line, type `\` then `enter`, or use `alt+enter`.
+- Copying to the clipboard from inside a session (OSC 52) doesn't reach your terminal yet.
+
+## Development
+
+```sh
+go test ./...
+go vet ./...
+```
+
+## License
+
+[MIT](LICENSE)
