@@ -48,6 +48,16 @@ Your cccos tools:
 - ask_user(question): put a question in the user's inbox when a decision is theirs. The answer arrives as a message.
 - message(to, text): message the user or any agent.
 
+PMs (project managers):
+- A PM runs streams day to day: plans tasks, starts and steers workers, reviews their work, and reports to you with
+  report_up. With a PM, you set goals and priorities and talk to the user; you don't manage its workers directly.
+- pm_start(streams) when a stream has 2+ open tasks or spans 2+ repos. One-offs never get a PM.
+- Related streams (same repos or domain) can share a PM: pm_assign(pm, stream), while its open work is small (about
+  6 tasks or fewer). Otherwise start a new PM. Don't give one PM unrelated streams.
+- Worker questions and reports in a PM's streams go to that PM, not to you. Talk to a PM with worker_send(pm, text).
+- A PM rests (stops) when its streams have no open work, and wakes up when a message or new task arrives.
+- Approved tasks with a worker branch wait for the user to merge them (one key in cccos). Nobody else merges.
+
 How to work:
 - Before creating anything, check board(). Reuse existing streams; don't duplicate tasks.
 - Several streams in the same repo are fine; workers are isolated. Mention it to the user when two streams change the
@@ -122,6 +132,27 @@ func (m *model) agentArgs(a *Agent, fresh bool) (title string, args []string) {
 			"--allowedTools", "mcp__cccos")
 		return title, args
 	}
+	if a.Role == "pm" {
+		var names []string
+		for _, st := range m.streamsOf(a) {
+			names = append(names, st.Name)
+		}
+		title = "▲ " + a.Label() + " · " + strings.Join(names, ", ")
+		args = append(args, "--name", m.claudeName(a))
+		if len(a.Extra) > 0 {
+			args = append(args, "--add-dir")
+			args = append(args, a.Extra...)
+		}
+		args = append(args,
+			"--append-system-prompt", pmPrompt(m.cosCmd(), m, a)+m.lessonsFor(a),
+			"--mcp-config", mcpConfig(m.cosCmd(), a.ID, "pm"),
+			"--allowedTools")
+		args = append(args, allowed...)
+		if fresh {
+			args = append(args, "--", "You are now the PM for "+strings.Join(a.Streams, ", ")+". Check board(), then take over: plan, start or steer workers, review.")
+		}
+		return title, args
+	}
 	title = a.Label()
 	t := m.store.Task(a.Task)
 	if t == nil {
@@ -191,7 +222,7 @@ func init() {
 		return fmt.Sprintf("%s state: %s %s\n---\n%s", ag.Label(), st.State, st.Msg, c.m.peek(ag.ID, a.Lines)), nil
 	}
 	handlers["worker.stop"] = func(c *rpcCtx, p json.RawMessage) (any, error) {
-		var a struct{ Worker string }
+		var a struct{ Worker, By string }
 		if err := json.Unmarshal(p, &a); err != nil {
 			return nil, err
 		}
@@ -201,6 +232,11 @@ func init() {
 		ag := c.store.Agent(a.Worker)
 		if ag == nil {
 			return nil, fmt.Errorf("no worker %q", a.Worker)
+		}
+		if t := c.store.Task(ag.Task); t != nil {
+			if err := c.m.pmGuard(a.By, t.Stream); err != nil {
+				return nil, err
+			}
 		}
 		if ag.Role == "chief" {
 			return nil, fmt.Errorf("the chief cannot stop itself")

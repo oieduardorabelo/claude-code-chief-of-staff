@@ -133,6 +133,21 @@ func (m model) inbox() []inboxItem {
 			out = append(out, inboxItem{"live:" + id, ls.Since, sLive.Render("○"), label(id) + " finished its turn, waiting for input", id, 2})
 		}
 	}
+	for _, t := range m.store.Tasks {
+		if t.Status != "done" {
+			continue
+		}
+		if a := m.mergeTarget(t); a != nil {
+			key := "merge:" + a.ID
+			if !m.dismissed[key] {
+				repo := ""
+				if r := m.store.Repo(a.Repo); r != nil {
+					repo = " into " + r.Name
+				}
+				out = append(out, inboxItem{key, t.Updated, sMsg.Render("⎇"), t.ID + " ready to merge" + repo + " (" + a.Branch + ") · M M on the board", "", 2})
+			}
+		}
+	}
 	if m.newLessons > 0 {
 		out = append(out, inboxItem{"lessons", time.Now(), sMsg.Render("📘"),
 			fmt.Sprintf("%d new lessons since you last looked · enter to review", m.newLessons), "", 4})
@@ -204,6 +219,14 @@ func (m *model) inboxKey(key string) tea.Cmd {
 			it := items[m.icur]
 			if it.key == "lessons" {
 				m.openLessons()
+				break
+			}
+			if strings.HasPrefix(it.key, "merge:") {
+				if a := m.store.Agent(strings.TrimPrefix(it.key, "merge:")); a != nil {
+					m.tab = viewBoard
+					m.moveTo("t:" + a.Task)
+					m.status = "M M merges it"
+				}
 				break
 			}
 			if it.pane == "" {

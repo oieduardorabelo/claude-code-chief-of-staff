@@ -59,11 +59,16 @@ var handlers = map[string]handler{
 	},
 	"task.add": func(c *rpcCtx, p json.RawMessage) (any, error) {
 		var a struct {
-			Stream, Title, Brief, Request string
-			Repos, Links                  []string
+			Stream, Title, Brief, Request, By string
+			Repos, Links                      []string
 		}
 		if err := json.Unmarshal(p, &a); err != nil {
 			return nil, err
+		}
+		if c.m != nil {
+			if err := c.m.pmGuard(a.By, a.Stream); err != nil {
+				return nil, err
+			}
 		}
 		return c.store.AddTaskFull(a.Stream, a.Title, a.Brief, a.Repos, a.Request, toLinks(a.Links))
 	},
@@ -90,9 +95,14 @@ var handlers = map[string]handler{
 		return c.store.LinkTo(a.Target, a.Ref, a.Label)
 	},
 	"task.set": func(c *rpcCtx, p json.RawMessage) (any, error) {
-		var a struct{ ID, Status, Note string }
+		var a struct{ ID, Status, Note, By string }
 		if err := json.Unmarshal(p, &a); err != nil {
 			return nil, err
+		}
+		if t := c.store.Task(a.ID); t != nil && c.m != nil {
+			if err := c.m.pmGuard(a.By, t.Stream); err != nil {
+				return nil, err
+			}
 		}
 		t, err := c.store.SetTask(a.ID, a.Status, a.Note)
 		if err == nil && c.m != nil {
@@ -108,12 +118,17 @@ var handlers = map[string]handler{
 		return nil, c.store.Delete(a.Kind, a.ID)
 	},
 	"worker.start": func(c *rpcCtx, p json.RawMessage) (any, error) {
-		var a struct{ Task string }
+		var a struct{ Task, By string }
 		if err := json.Unmarshal(p, &a); err != nil {
 			return nil, err
 		}
 		if c.m == nil {
 			return nil, errNeedTUI
+		}
+		if t := c.store.Task(a.Task); t != nil {
+			if err := c.m.pmGuard(a.By, t.Stream); err != nil {
+				return nil, err
+			}
 		}
 		ag, err := c.m.startWorker(a.Task, false)
 		var q errQueued

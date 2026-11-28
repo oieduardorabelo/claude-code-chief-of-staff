@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -547,8 +548,11 @@ func TestHistoryMining(t *testing.T) {
 	}
 
 	var prompts []string
+	var pmu sync.Mutex // mining runs batches in parallel
 	askHaiku = func(p string) ([]candidate, error) {
+		pmu.Lock()
 		prompts = append(prompts, p)
+		pmu.Unlock()
 		if strings.Contains(p, "one repository") {
 			return []candidate{{Text: "Run tests with make test.", Why: "npm test failed"}}, nil
 		}
@@ -629,5 +633,143 @@ func TestParseDryRun(t *testing.T) {
 	cs := parseDryRun("[user] Check before answering.\n    why: corrected twice\n[repo:/x/y] Run make test.\n    why: npm test fails\n")
 	if len(cs) != 2 || cs[0].Scope != "user" || cs[1].Scope != "repo:/x/y" || cs[1].Why != "npm test fails" {
 		t.Fatalf("%+v", cs)
+	}
+}
+
+// noClaude makes agent launches start `sleep` instead of Claude.
+func noClaude(t *testing.T) {
+	paneStarter = func(s *Session, _ string, w, h int, _ string, _ ...string) (*pane, error) {
+		return startPaneCmd(s, os.TempDir(), w, h, "sleep", "30")
+	}
+	t.Cleanup(func() { paneStarter = startPaneCmd })
+}
+
+func TestPMFlow(t *testing.T) {
+	tempHomes(t)
+	noClaude(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	m.fullW, m.height = 120, 30
+	repo := t.TempDir()
+	st.AddStreamRepos("auth", []string{repo}, "", 1, nil)
+	st.AddStreamRepos("billing", []string{repo}, "", 2, nil)
+	st.AddStreamRepos("one-offs", nil, "", 3, nil)
+	defer func() {
+		for _, p := range m.panes {
+			p.close()
+		}
+	}()
+
+	if _, err := m.StartPM([]string{"one-offs"}); err == nil {
+		t.Fatal("one-offs must not get a PM")
+	}
+	pm, err := m.StartPM([]string{"auth"})
+	if err != nil || st.Stream("auth").PM != pm.ID || pm.Role != "pm" || pm.Dir != repo {
+		t.Fatalf("start: %v %+v", err, pm)
+	}
+	if _, err := m.StartPM([]string{"auth"}); err == nil {
+		t.Fatal("a stream gets one PM")
+	}
+	if _, err := m.AssignPM(pm.Label(), "billing"); err != nil || len(pm.Streams) != 2 {
+		t.Fatalf("assign: %v %v", err, pm.Streams)
+	}
+	if err := m.pmGuard(pm.ID, "one-offs"); err == nil {
+		t.Fatal("a PM must not touch other streams")
+	}
+	if err := m.pmGuard("chief-or-user", "one-offs"); err != nil {
+		t.Fatal("others pass the guard")
+	}
+
+	tk, _ := st.AddTask("auth", "cache tokens", "")
+	w := &Agent{ID: newUUID(), Role: "worker", Task: tk.ID, Dir: repo}
+	st.AddAgentRec(w)
+	m.panes[w.ID], _ = startPaneCmd(&Session{ID: w.ID}, os.TempDir(), 20, 5, "sleep", "30")
+
+	// a worker's "chief" is its PM
+	if _, err := m.send(w.ID, "chief", "question", "which cache?"); err != nil || len(m.queue[pm.ID]) == 0 {
+		t.Fatal("worker question should go to the PM")
+	}
+	// report done -> review, sent to the PM
+	res := handle(&rpcCtx{store: st, m: &m}, rpcReq{Method: "agent.report", Params: json.RawMessage(`{"agent":"` + w.ID + `","status":"done","summary":"cached"}`)})
+	if res.Error != "" || st.Task(tk.ID).Status != "review" {
+		t.Fatalf("report with a PM should mean review: %s %s", res.Error, st.Task(tk.ID).Status)
+	}
+	if _, err := m.Review(pm.ID, tk.ID, "changes", "add a TTL"); err != nil || st.Task(tk.ID).Status != "doing" {
+		t.Fatal("changes should send the task back")
+	}
+	if q := m.queue[w.ID]; len(q) == 0 || !strings.Contains(q[len(q)-1].Text, "add a TTL") {
+		t.Fatal("the worker should get the review note")
+	}
+	if _, err := m.Review(pm.ID, tk.ID, "approve", "tests pass"); err != nil || st.Task(tk.ID).Status != "done" {
+		t.Fatal("approve should finish the task")
+	}
+
+	// a PM with no open work rests after being idle a while
+	m.setLive(pm.ID, stIdle, "")
+	m.live[pm.ID].Since = time.Now().Add(-5 * time.Minute)
+	m.queue[pm.ID] = nil
+	st.AddTask("billing", "later", "")
+	m.restPMs()
+	if m.panes[pm.ID].exited.Load() {
+		t.Fatal("a PM with open work must keep running")
+	}
+	st.SetTask("t2", "dropped", "")
+	m.restPMs()
+	time.Sleep(300 * time.Millisecond)
+	if !m.panes[pm.ID].exited.Load() {
+		t.Fatal("an idle PM without open work should rest")
+	}
+}
+
+func TestMerge(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	root := gitRepo(t)
+	st.AddStreamRepos("s", []string{root}, "", 2, nil)
+	tk, _ := st.AddTask("s", "add file", "")
+	r := st.Repos[0]
+	wt := filepath.Join(r.Root, ".claude", "worktrees", "cccos-w-test")
+	if out, err := gitCmd(r.Root, "worktree", "add", "-q", "-b", "worktree-cccos-w-test", wt, "HEAD"); err != nil {
+		t.Fatal(out)
+	}
+	excludeLocal(r.Root, "/.claude/worktrees/")
+	a := &Agent{ID: newUUID(), Role: "worker", Task: tk.ID, Repo: r.ID, Dir: wt, Branch: "worktree-cccos-w-test"}
+	st.AddAgentRec(a)
+	os.WriteFile(filepath.Join(wt, "new.txt"), []byte("hi\n"), 0o644) // the worker left it uncommitted
+	st.SetTask(tk.ID, "done", "")
+
+	// refuses while the worker is busy; an idle one is stopped first
+	p, _ := startPaneCmd(&Session{ID: a.ID}, os.TempDir(), 20, 5, "sleep", "30")
+	m.panes[a.ID] = p
+	if _, err := m.Merge(tk.ID); err == nil || !strings.Contains(err.Error(), "still") {
+		t.Fatalf("should refuse while busy: %v", err)
+	}
+	m.setLive(a.ID, stIdle, "")
+	os.WriteFile(filepath.Join(r.Root, "mine.txt"), []byte("x"), 0o644) // makes the merge stop after stopping the worker
+	if _, err := m.Merge(tk.ID); err == nil || !p.exited.Load() {
+		t.Fatalf("an idle worker should be stopped before merging: %v", err)
+	}
+	os.Remove(filepath.Join(r.Root, "mine.txt"))
+	delete(m.panes, a.ID)
+	// refuses on a dirty checkout
+	os.WriteFile(filepath.Join(r.Root, "mine.txt"), []byte("x"), 0o644)
+	if _, err := m.Merge(tk.ID); err == nil || !strings.Contains(err.Error(), "uncommitted") {
+		t.Fatalf("should refuse a dirty checkout: %v", err)
+	}
+	os.Remove(filepath.Join(r.Root, "mine.txt"))
+
+	msg, err := m.Merge(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.Root, "new.txt")); string(b) != "hi\n" || dirExists(wt) || !st.Agent(a.ID).Merged {
+		t.Fatalf("merge incomplete: %s", msg)
+	}
+	if strings.Contains(gitOut(r.Root, "branch"), "worktree-cccos-w-test") {
+		t.Fatal("merged branch should be deleted")
+	}
+	if m.mergeTarget(st.Task(tk.ID)) != nil {
+		t.Fatal("nothing left to merge")
 	}
 }

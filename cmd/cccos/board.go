@@ -36,6 +36,8 @@ func (r brow) id() string {
 		return "chief"
 	case "repo":
 		return "r:" + r.rp.ID
+	case "pm":
+		return "pm:" + r.st.ID
 	default:
 		return "a:" + r.a.ID
 	}
@@ -56,6 +58,9 @@ func (m *model) rows() []brow {
 		out = append(out, brow{kind: "stream", st: st})
 		if st.Collapsed {
 			continue
+		}
+		if pm := m.pmOf(st.ID); pm != nil {
+			out = append(out, brow{kind: "pm", st: st, a: pm})
 		}
 		for _, t := range m.store.TasksOf(st.ID) {
 			out = append(out, brow{kind: "task", st: st, t: t})
@@ -164,6 +169,26 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 			m.store.SetCollapsed(r.st.ID, false)
 		}
 
+	case "M":
+		if !ok || r.t == nil {
+			m.status = "select a task to merge its worker's branch"
+			break
+		}
+		if armed != "M"+r.t.ID {
+			if a := m.mergeTarget(r.t); a != nil {
+				m.armed = "M" + r.t.ID
+				m.status = "M again to commit " + a.Label() + "'s worktree and merge " + a.Branch + " into your current branch"
+			} else {
+				m.status = r.t.ID + " has no worker branch to merge"
+			}
+			break
+		}
+		if msg, err := m.Merge(r.t.ID); err != nil {
+			m.status = "merge: " + err.Error()
+		} else {
+			m.status = msg
+		}
+
 	case "v":
 		m.byRepo = !m.byRepo
 		m.bcur, m.boff = 0, 0
@@ -260,7 +285,7 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 			} else {
 				m.moveTo("a:" + a.ID)
 			}
-		case "agent", "chief":
+		case "agent", "chief", "pm":
 			m.openOrResume(r.a)
 		}
 
@@ -282,7 +307,7 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 			break
 		}
 		switch r.kind {
-		case "agent", "chief":
+		case "agent", "chief", "pm":
 			return m.askRename(r.a.ID, r.a.Label())
 		case "task":
 			return m.askRenameTask(r.t)
@@ -292,7 +317,7 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 
 	case "m":
 		var a *Agent
-		if ok && (r.kind == "agent" || r.kind == "chief") {
+		if ok && (r.kind == "agent" || r.kind == "chief" || r.kind == "pm") {
 			a = r.a
 		} else if ok && r.t != nil {
 			a = m.latestAgent(r.t)
@@ -305,7 +330,7 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 
 	case "x":
 		var a *Agent
-		if ok && r.kind == "agent" {
+		if ok && (r.kind == "agent" || r.kind == "pm") {
 			a = r.a
 		} else if ok && r.t != nil {
 			a = m.latestAgent(r.t)
@@ -327,7 +352,7 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 		m.status = "stopping " + a.Label() + "…"
 
 	case "D":
-		if !ok || r.kind == "agent" || r.kind == "chief" {
+		if !ok || r.kind == "agent" || r.kind == "chief" || r.kind == "pm" {
 			break
 		}
 		kind, id, name := "task", "", ""
@@ -381,6 +406,8 @@ func taskIcon(status string) string {
 	switch status {
 	case "doing":
 		return sBusy.Render("◐")
+	case "review":
+		return sMsg.Render("◎")
 	case "blocked":
 		return sRed.Render("⏸")
 	case "done":
@@ -474,6 +501,12 @@ func (m model) boardRow(r brow, sel bool, w int) string {
 		}
 		left = sDim.Render(arrow) + " " + sBold.Render(r.st.Name) + " " + prioStyle(r.st.Priority)
 		right = sDim.Render(fmt.Sprintf("%d/%d  %s", done, len(ts), m.streamWhere(r.st)))
+	case "pm":
+		left = "  " + sTitle.Render("▲ "+r.a.Label())
+		if n := len(r.a.Streams); n > 1 {
+			left += sDim.Render(fmt.Sprintf("  (%d streams)", n))
+		}
+		right = m.agentState(r.a)
 	case "repo":
 		left = sDim.Render("▣") + " " + sBold.Render(r.rp.Name)
 		switch n := len(m.activeIn(r.rp.ID)); {
@@ -528,6 +561,15 @@ func (m model) boardDetail(w int) string {
 	}
 	if r, ok := m.bsel(); ok {
 		switch r.kind {
+		case "pm":
+			var names []string
+			for _, st := range m.streamsOf(r.a) {
+				names = append(names, st.Name)
+			}
+			row("pm", r.a.Label()+"  "+stripANSI(m.agentState(r.a)))
+			row("streams", strings.Join(names, ", "))
+			row("open", fmt.Sprintf("%d tasks to do or review · rests when there are none", m.openWork(r.a)))
+			row("works in", m.tildify(r.a.Dir))
 		case "chief":
 			row("chief", "plans work, starts workers, answers them, escalates to you")
 			row("talk", "c or enter: open the chief · type to it like any session")
@@ -558,6 +600,9 @@ func (m model) boardDetail(w int) string {
 			}
 			row("active", strings.Join(names, ", "))
 		case "task", "agent":
+			if a := m.mergeTarget(r.t); a != nil && r.t.Status == "done" {
+				row("merge", "⎇ "+a.Branch+" is ready · M M commits its worktree and merges it into your current branch")
+			}
 			row("task", r.t.ID+" · "+r.t.Title)
 			where := []string{r.t.Status + ", updated " + agoText(r.t.Updated)}
 			if rs := m.store.TaskRepos(r.t); len(rs) > 0 {

@@ -414,6 +414,18 @@ func (m *model) lessonsFor(a *Agent) string {
 		}
 		scopes = append(scopes, "stream:"+t.Stream)
 	}
+	if a.Role == "pm" {
+		seen := map[string]bool{}
+		for _, st := range m.streamsOf(a) {
+			for _, rid := range st.Repos {
+				if !seen[rid] {
+					seen[rid] = true
+					scopes = append(scopes, "repo:"+rid)
+				}
+			}
+			scopes = append(scopes, "stream:"+st.ID)
+		}
+	}
 	var b strings.Builder
 	for _, sc := range scopes {
 		ls := m.LessonsIn(sc)

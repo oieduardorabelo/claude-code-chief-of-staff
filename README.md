@@ -80,9 +80,21 @@ Work rarely maps one-to-one onto repos, so `cccos` keeps these separate and link
 | **repo** | A folder that work happens in. `cccos` registers folders the first time work touches them. |
 | **link** | A ticket key or URL on a request, stream or task. Add it any time: work often starts local and gets a ticket later. |
 | **worker** | A Claude session that `cccos` runs for one task. It reports back with `cccos` tools. |
+| **PM** | A Claude session that runs one stream, or a few related ones: plans tasks, starts and steers workers, and reviews their work. It works from the stream's repo. |
 | **chief** | A Claude session that plans, delegates and coordinates. It lives in `~/.cccos/chief` and never does work itself. |
 
 Workers report progress, ask questions and message each other through an MCP server that `cccos` gives them. `cccos` types each message into the receiving session once that session is idle. If you have unsent text in its input box, the message waits.
+
+### PMs, review and merging
+
+The chief starts a PM when a stream has two or more open tasks or spans two or more repos; related streams can share one PM. One-off asks never get one. With a PM in place:
+
+- Workers ask their PM, not the chief, and report to it.
+- A worker's "done" puts the task in **review** (`◎`). The PM checks the work (reads the diff, runs the tests in the worker's worktree) and either approves it or sends changes back to the worker.
+- The PM sends the chief short summaries; the chief talks to you.
+- A PM rests (its session stops) when its streams have no open work, and wakes up when a message or new task arrives.
+
+Nobody merges on their own. An approved task with a worker branch shows `⎇ ready to merge` in the inbox. Press `M M` on it (or run `cccos merge <task>`): `cccos` commits what the worker left in its worktree under the task's title, merges the branch into your current branch, and removes the worktree. If your checkout has uncommitted changes, or the merge conflicts, it stops and changes nothing.
 
 ### Parallel workers
 
@@ -131,6 +143,7 @@ Lessons are added automatically. Review them in view `5`: `e` edit, `E` open in 
 | `n` / `a` / `w` | new stream / add a task / start a worker on the task |
 | `space` | change task status |
 | `v` | group the board by stream or by repo |
+| `M M` | merge a finished task's worker branch into your current branch |
 | `L` | add a link (ticket key or URL) to a task or stream |
 | `m` | message the selected agent (in the inbox: reply) |
 | `r` | rename (also renames the Claude session) |
@@ -140,7 +153,7 @@ Lessons are added automatically. Review them in view `5`: `e` edit, `E` open in 
 
 In the right pane every key goes to Claude, except `ctrl+]`. The mouse wheel scrolls the session's history. To select text, hold `Shift` while dragging, or run `cccos -no-mouse`. On a MacBook, `fn`+`↑`/`↓` is Page Up/Down.
 
-**Icons.** Agents: `★` chief, `⚙` worker, `◌` starting, `●` working, `○` idle, `◆` needs you, `○ stopped`. Tasks: `·` todo, `◐` doing, `⏸` blocked, `✓` done, `✗` dropped. Inbox: `◆` needs you, `?` question, `⏸` blocked, `✉` message, `✓` done.
+**Icons.** Agents: `★` chief, `▲` PM, `⚙` worker, `◌` starting, `●` working, `○` idle, `◆` needs you, `○ stopped`. Tasks: `·` todo, `◐` doing, `◎` review, `⏸` blocked, `✓` done, `✗` dropped. Inbox: `◆` needs you, `?` question, `⏸` blocked, `✉` message, `✓` done.
 
 ## Command line
 
@@ -155,6 +168,7 @@ cccos task add <stream> <title> [-brief B] [-repo DIR]... [-request r1] [-link R
 cccos task set <task> <todo|doing|blocked|done|dropped> [-note N]
 cccos link <task|stream|request> <ticket key or URL> [label]
 cccos worker start <task>              start a worker (cockpit must be running)
+cccos merge <task>                     commit a worker's worktree and merge its branch
 cccos msg <to> <text>                  message chief, a worker, or user
 cccos adopt <session id> [task]        make a past Claude session a worker
 cccos rename <worker|task|stream|session> <name>
@@ -171,7 +185,7 @@ cccos sessions                         list all Claude sessions
 
 - `cccos` is the cockpit. It runs each Claude session on its own pseudo-terminal and draws it with the [charmbracelet/x/vt](https://github.com/charmbracelet/x) terminal emulator, so it behaves the same in Ghostty, iTerm2, Terminal.app or anything else.
 - `cccos hook` receives [Claude Code hooks](https://code.claude.com/docs/en/hooks) for prompts, tool calls, stops and permission requests, and turns them into live states and inbox items.
-- `cccos mcp` is the MCP server each agent gets. Workers have `report`, `ask_chief`, `message`, `board`, `link`, `learn`. The chief also has `request_create`, `stream_create`, `task_create`, `task_update`, `worker_start`, `worker_send`, `worker_peek`, `worker_stop`, `link`, `learn`, `lessons_list`, `lesson_update`, `lesson_delete`, `rename` and `ask_user`.
+- `cccos mcp` is the MCP server each agent gets. Workers have `report`, `ask_chief`, `message`, `board`, `link`, `learn`. PMs have the task and worker tools for their own streams, plus `review`, `report_up` and `ask_chief`. The chief also has `request_create`, `stream_create`, `task_create`, `task_update`, `worker_start`, `worker_send`, `worker_peek`, `worker_stop`, `pm_start`, `pm_assign`, `link`, `learn`, `lessons_list`, `lesson_update`, `lesson_delete`, `rename` and `ask_user`.
 - The CLI and the hooks talk to the running cockpit over a unix socket (`~/.cccos/cccos.sock`).
 
 State lives in `~/.cccos`, or wherever `CCCOS_HOME` points. `state.json` holds the board and `events.jsonl` the journal.

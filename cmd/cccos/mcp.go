@@ -98,6 +98,11 @@ var chiefTools = []mcpTool{
 		obj(map[string]any{"worker": str("Worker name.")}, "worker")},
 	{"rename", "Rename a worker (also renames its Claude session, so the user finds it in claude --resume), a task or a stream.",
 		obj(map[string]any{"target": str("Worker name, task id or stream id."), "name": str("New name: short, descriptive.")}, "target", "name")},
+	{"pm_start", "Start a PM (project manager) for one or more related streams. It plans tasks, runs workers, reviews their work, and reports to you. " +
+		"Start one when a stream has 2+ open tasks or spans 2+ repos. Not for one-offs.",
+		obj(map[string]any{"streams": strList("Stream ids it owns (related streams can share one PM).")}, "streams")},
+	{"pm_assign", "Give an existing PM one more related stream (same repos or domain, and its open work is small, about 6 tasks or fewer).",
+		obj(map[string]any{"pm": str("PM name, e.g. pm-1a2b."), "stream": str("Stream id.")}, "pm", "stream")},
 	{"ask_user", "Put a question in the user's inbox, for decisions that are theirs. The answer arrives as a message.",
 		obj(map[string]any{"question": str("The question, with the options and your recommendation.")}, "question")},
 	{"message", "Message the user or any agent.",
@@ -157,8 +162,11 @@ func mcpHandle(agent, role, method string, params json.RawMessage) (any, error) 
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		if role == "chief" {
+		switch role {
+		case "chief":
 			return map[string]any{"tools": chiefTools}, nil
+		case "pm":
+			return map[string]any{"tools": pmTools()}, nil
 		}
 		return map[string]any{"tools": workerTools}, nil
 	case "tools/call":
@@ -186,9 +194,12 @@ func mcpHandle(agent, role, method string, params json.RawMessage) (any, error) 
 		}
 		var text string
 		var err error
-		if role == "chief" {
+		switch role {
+		case "chief":
 			text, err = chiefCall(agent, p.Name, args)
-		} else {
+		case "pm":
+			text, err = pmCall(agent, p.Name, args)
+		default:
 			text, err = mcpCall(agent, p.Name, args)
 		}
 		if err != nil {
@@ -259,7 +270,7 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 		return fmt.Sprintf("stream %s created (P%d, repos: %s)", st.ID, st.Priority, strings.Join(st.Repos, ", ")), nil
 	case "task_create":
 		var tk Task
-		if err := callSocket("task.add", map[string]any{"stream": a["stream"], "title": a["title"], "brief": a["brief"],
+		if err := callSocket("task.add", map[string]any{"by": agent, "stream": a["stream"], "title": a["title"], "brief": a["brief"],
 			"repos": splitList(a["repos"]), "request": a["request"], "links": splitList(a["links"])}, &tk, t); err != nil {
 			return "", err
 		}
@@ -272,13 +283,13 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 		return "linked " + a["ref"] + " to " + target, nil
 	case "task_update":
 		var tk Task
-		if err := callSocket("task.set", map[string]any{"id": a["task"], "status": a["status"], "note": a["note"]}, &tk, t); err != nil {
+		if err := callSocket("task.set", map[string]any{"by": agent, "id": a["task"], "status": a["status"], "note": a["note"]}, &tk, t); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("task %s is %s", tk.ID, tk.Status), nil
 	case "worker_start":
 		var r startResult
-		if err := callSocket("worker.start", map[string]any{"task": a["task"]}, &r, t); err != nil {
+		if err := callSocket("worker.start", map[string]any{"by": agent, "task": a["task"]}, &r, t); err != nil {
 			return "", err
 		}
 		if r.Queued != "" {
@@ -300,7 +311,7 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 		err := callSocket("worker.peek", map[string]any{"worker": a["worker"], "lines": lines}, &out, t)
 		return out, err
 	case "worker_stop":
-		err := callSocket("worker.stop", map[string]string{"worker": a["worker"]}, &out, t)
+		err := callSocket("worker.stop", map[string]string{"by": agent, "worker": a["worker"]}, &out, t)
 		return out, err
 	case "learn":
 		err := callSocket("learn", map[string]string{"agent": agent, "scope": a["scope"], "text": a["text"], "why": a["why"]}, &out, t)
@@ -316,6 +327,12 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 		return out, err
 	case "rename":
 		err := callSocket("rename", map[string]string{"target": a["target"], "name": a["name"]}, &out, t)
+		return out, err
+	case "pm_start":
+		err := callSocket("pm.start", map[string]any{"streams": splitList(a["streams"])}, &out, t)
+		return out, err
+	case "pm_assign":
+		err := callSocket("pm.assign", map[string]string{"pm": a["pm"], "stream": a["stream"]}, &out, t)
 		return out, err
 	case "ask_user":
 		err := callSocket("agent.message", map[string]string{"from": agent, "to": "user", "text": a["question"], "kind": "question"}, &out, t)
@@ -333,4 +350,42 @@ func mcpConfig(cccos, agentID, role string) string {
 		"cccos": map[string]any{"type": "stdio", "command": cccos, "args": []string{"mcp", "-agent", agentID, "-role", role}},
 	}})
 	return string(b)
+}
+
+// pmTools are the chief's tools a PM needs, plus review and escalation.
+func pmTools() []mcpTool {
+	keep := map[string]bool{"board": true, "task_create": true, "task_update": true, "worker_start": true,
+		"worker_send": true, "worker_peek": true, "worker_stop": true, "link": true, "learn": true, "message": true}
+	var out []mcpTool
+	for _, t := range chiefTools {
+		if keep[t.Name] {
+			out = append(out, t)
+		}
+	}
+	return append(out,
+		mcpTool{"review", "Your verdict on a task in review: approve (it becomes done; its branch is ready for the user to merge) or changes (your note goes back to the worker).",
+			obj(map[string]any{"task": str("Task id."), "verdict": map[string]any{"type": "string", "enum": []string{"approve", "changes"}},
+				"note": str("What you checked, or what must change.")}, "task", "verdict", "note")},
+		mcpTool{"report_up", "Tell the chief what happened in your streams: done, blocked, decisions needed, branches ready to merge. Short.",
+			obj(map[string]any{"text": str("The summary.")}, "text")},
+		mcpTool{"ask_chief", "Ask the chief for a decision that isn't yours; the chief may ask the user. The answer arrives as a message.",
+			obj(map[string]any{"question": str("The question, with options and your recommendation.")}, "question")},
+	)
+}
+
+func pmCall(agent, tool string, a map[string]string) (string, error) {
+	const t = 15 * time.Second
+	var out string
+	switch tool {
+	case "review":
+		err := callSocket("task.review", map[string]string{"by": agent, "task": a["task"], "verdict": a["verdict"], "note": a["note"]}, &out, t)
+		return out, err
+	case "report_up":
+		err := callSocket("agent.message", map[string]string{"from": agent, "to": "chief", "text": a["text"], "kind": "report"}, &out, t)
+		return out, err
+	case "ask_chief":
+		err := callSocket("agent.message", map[string]string{"from": agent, "to": "chief", "text": a["question"], "kind": "question"}, &out, t)
+		return out, err
+	}
+	return chiefCall(agent, tool, a) // shared tools; the cockpit checks the stream is the PM's
 }

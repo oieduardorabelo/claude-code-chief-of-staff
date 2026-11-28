@@ -229,6 +229,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		m.refreshLessonCount()
+		m.restPMs()
 		m.deliver()
 		m.startWaiting()
 		m.spotTrustDialogs()
@@ -443,12 +444,13 @@ Rules:
     report(status=progress|blocked|done, summary): keep the board current; call it at milestones,
       when blocked, and when finished (summary = what you did and how to verify it)
     ask_chief(question): when you need a decision or information you cannot find yourself
-      (the chief coordinates all workers and escalates to the user when needed)
+      (it goes to your stream's PM if it has one, else to the chief; they escalate to the user)
     message(to, text): talk to another agent, the chief, or the user
     board(): see all streams, tasks and agents
 - learn(text, why, scope): keep a lesson for future workers when you find a durable fact others would hit again:
       how to build or test, a gotcha, where something lives, a rule the user gave you. Scope "repo" (default; add
       repo=<name> if your task has several), "stream", or "user" for the user's preferences. Not for task progress.
+- If your stream has a PM, report(done) puts your task in review: the PM checks it and may send changes.
 - After report(blocked), ask_chief or report(done), stop and wait: answers and new
   instructions arrive as messages starting with "[cccos] Message from ...".
 - Messages from the user or the chief take priority over your original plan.
@@ -582,7 +584,7 @@ func (m *model) openAgent(a *Agent, fresh, show bool) (*pane, error) {
 		cwd = m.store.Repo(a.Repo).Root
 	}
 	pw, ph := m.paneSize()
-	p, err := startPaneCmd(&Session{ID: a.ID, Cwd: a.Dir, Title: title}, cwd, pw, ph, "claude", args...)
+	p, err := paneStarter(&Session{ID: a.ID, Cwd: a.Dir, Title: title}, cwd, pw, ph, "claude", args...)
 	if err != nil {
 		return nil, err
 	}

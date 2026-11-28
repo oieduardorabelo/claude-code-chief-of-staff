@@ -13,7 +13,10 @@ import (
 )
 
 // Task statuses, in the order space cycles through them.
-var taskStatuses = []string{"todo", "doing", "blocked", "done", "dropped"}
+var taskStatuses = []string{"todo", "doing", "review", "blocked", "done", "dropped"}
+
+// openStatus reports whether a task still needs work or review.
+func openStatus(s string) bool { return s != "done" && s != "dropped" }
 
 type Stream struct {
 	ID        string    `json:"id"`
@@ -22,7 +25,8 @@ type Stream struct {
 	Dir       string    `json:"dir"`             // main repo path (kept for display and old boards)
 	Repos     []string  `json:"repos,omitempty"` // repo ids the stream works in
 	Links     []Link    `json:"links,omitempty"`
-	Priority  int       `json:"priority"` // 1 high .. 3 low
+	PM        string    `json:"pm,omitempty"` // agent id of the PM that owns it, if any
+	Priority  int       `json:"priority"`     // 1 high .. 3 low
 	Collapsed bool      `json:"collapsed,omitempty"`
 	Created   time.Time `json:"created"`
 }
@@ -59,6 +63,8 @@ type Agent struct {
 	Branch   string   `json:"branch,omitempty"`   // worktree branch, if isolated
 	Extra    []string `json:"extra,omitempty"`    // more folders (--add-dir)
 	Locks    []string `json:"locks,omitempty"`    // repo ids it uses in place
+	Streams  []string `json:"streams,omitempty"`  // for a PM: the streams it owns
+	Merged   bool     `json:"merged,omitempty"`   // its worktree branch was merged
 }
 
 // Label is how people and agents refer to an agent: its name, else w-xxxx.
@@ -70,8 +76,11 @@ func (a *Agent) Label() string {
 }
 
 func (a *Agent) Short() string {
-	if a.Role == "chief" {
+	switch a.Role {
+	case "chief":
 		return "chief"
+	case "pm":
+		return "pm-" + a.ID[:4]
 	}
 	return "w-" + a.ID[:4]
 }

@@ -25,6 +25,7 @@ const usage = `cccos — Claude Code Chief of Staff
   cccos link <task|stream|request> <ref> [label]
                                         attach a ticket key or URL
   cccos worker start <task>             start a worker in the running cockpit
+  cccos merge <task>                    commit a worker's worktree, merge its branch
   cccos msg <to> <text> [-from F]       message an agent (chief, w-1a2b, user)
   cccos adopt <session id> [task]       make a past session a worker (no task = new)
   cccos rename <target> <name>          worker, task, stream or session; synced to Claude
@@ -80,6 +81,8 @@ func main() {
 		err = cmdRequest(os.Args[2:])
 	case "learn":
 		err = cmdLearn(os.Args[2:])
+	case "merge":
+		err = cmdMerge(os.Args[2:])
 	case "learn-history":
 		err = cmdLearnHistory(os.Args[2:])
 	case "lessons":
@@ -369,6 +372,11 @@ func boardText(v boardView) string {
 		if len(st.Repos) > 0 {
 			where = "repos: " + names(st.Repos)
 		}
+		if st.PM != "" {
+			if pm := agents[st.PM]; pm != nil {
+				where += "; pm: " + pm.Name + " " + runState(pm)
+			}
+		}
 		fmt.Fprintf(&b, "%s P%d%s  [%s]", name, st.Priority, goal, where)
 		if len(st.Links) > 0 {
 			fmt.Fprintf(&b, "  links: %s", linksText(st.Links))
@@ -506,5 +514,17 @@ func cmdAdopt(args []string) error {
 		return err
 	}
 	fmt.Printf("session %s is now worker %s on %s\n", a.ID, a.Label(), a.Task)
+	return nil
+}
+
+func cmdMerge(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: cccos merge <task>   (commits the worker's worktree and merges its branch)")
+	}
+	var out string
+	if err := call("task.merge", map[string]string{"task": args[0]}, &out); err != nil {
+		return err
+	}
+	fmt.Println(out)
 	return nil
 }

@@ -95,6 +95,16 @@ func (m *model) send(from, to, kind, text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// a worker's "chief" (and "pm") is its stream's PM, when it has one
+	if w := m.store.Agent(from); w != nil && w.Role == "worker" {
+		if low := strings.ToLower(strings.TrimSpace(to)); low == "chief" || low == "pm" {
+			if t := m.store.Task(w.Task); t != nil {
+				if pm := m.pmOf(t.Stream); pm != nil {
+					id = pm.ID
+				}
+			}
+		}
+	}
 	if id == from {
 		return "", fmt.Errorf("cannot message yourself")
 	}
@@ -114,6 +124,12 @@ func (m *model) send(from, to, kind, text string) (string, error) {
 		}
 	}
 	m.queue[id] = append(m.queue[id], msg)
+	// a resting PM or a stopped worker wakes up for its messages
+	if a := m.store.Agent(id); a != nil && a.Role != "chief" {
+		if _, running := m.panes[id]; !running && dirExists(a.Dir) {
+			_, _ = m.openAgent(a, false, false)
+		}
+	}
 	m.deliver()
 	if len(m.queue[id]) == 0 {
 		return "delivered to " + m.nameOf(id), nil
@@ -221,13 +237,29 @@ func init() {
 		if status == "" {
 			return nil, fmt.Errorf("status must be progress, blocked or done")
 		}
+		cur := c.store.Task(ag.Task)
+		if cur == nil {
+			return nil, fmt.Errorf("no task %s", ag.Task)
+		}
+		// with a PM, "done" means "ready for review"; the PM decides
+		pm := c.m.pmOf(cur.Stream)
+		if status == "done" && pm != nil {
+			status = "review"
+		}
 		t, err := c.store.SetTask(ag.Task, status, a.Summary)
 		if err != nil {
 			return nil, err
 		}
+		if pm != nil {
+			text := fmt.Sprintf("report on %s: %s — %s", t.ID, a.Status, a.Summary)
+			if status == "review" {
+				text += fmt.Sprintf("\nReview it, then call review(%q, \"approve\" | \"changes\", note).", t.ID)
+			}
+			_, _ = c.m.send(ag.ID, pm.ID, "report", text)
+			return fmt.Sprintf("recorded: %s is %s; your PM %s reviews it", t.ID, t.Status, pm.Label()), nil
+		}
 		defer c.m.maybeRetro(t.ID) // after this report turn, ask for lessons
-		// the chief hears about every report; without a chief the board
-		// and inbox already show blocked and done tasks
+		// without a PM the chief hears about every report
 		if chief := c.m.chiefID(); chief != "" {
 			_, _ = c.m.send(ag.ID, chief, "report", fmt.Sprintf("report on %s: %s — %s", t.ID, a.Status, a.Summary))
 		}

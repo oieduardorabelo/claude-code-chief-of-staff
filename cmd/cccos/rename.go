@@ -84,6 +84,13 @@ func (m *model) claudeName(a *Agent) string {
 	if a.Role == "chief" {
 		return "cccos chief"
 	}
+	if a.Role == "pm" {
+		var n []string
+		for _, st := range m.streamsOf(a) {
+			n = append(n, st.Name)
+		}
+		return "pm · " + strings.Join(n, ", ")
+	}
 	if t := m.store.Task(a.Task); t != nil {
 		n := t.Title
 		if st := m.store.Stream(t.Stream); st != nil {

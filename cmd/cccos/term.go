@@ -150,6 +150,9 @@ outer:
 	return append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
 }
 
+// paneStarter starts agent sessions; tests swap it for something harmless.
+var paneStarter = startPaneCmd
+
 func startPane(s *Session, w, h int) (*pane, error) {
 	return startPaneCmd(s, s.Cwd, w, h, "claude", "--resume", s.ID)
 }
@@ -210,7 +213,11 @@ func startPaneCmd(s *Session, dir string, w, h int, name string, args ...string)
 		err := cmd.Wait()
 		p.exited.Store(true)
 		p.in.close()
-		_ = p.emu.Close()
+		// end the reply reader by closing the emulator's reply pipe. Not
+		// emu.Close(): that flips a flag the readers check without a lock.
+		if c, ok := p.emu.InputPipe().(io.Closer); ok {
+			_ = c.Close()
+		}
 		_ = f.Close()
 		if prog != nil {
 			prog.Send(paneExitMsg{s.ID, err})
