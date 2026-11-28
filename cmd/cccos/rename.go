@@ -13,7 +13,7 @@ import (
 )
 
 // Session names are kept in sync with Claude, so `claude --resume` outside
-// cos shows the same names. A Claude session's name is its last
+// cccos shows the same names. A Claude session's name is its last
 // "custom-title" record (written by --name and /rename).
 
 func transcriptPath(id string) string {
@@ -82,7 +82,7 @@ func (m *model) claudeName(a *Agent) string {
 		return a.Name
 	}
 	if a.Role == "chief" {
-		return "cos chief"
+		return "cccos chief"
 	}
 	if t := m.store.Task(a.Task); t != nil {
 		n := t.Title
@@ -97,8 +97,8 @@ func (m *model) claudeName(a *Agent) string {
 	return a.Short()
 }
 
-// syncNameFromClaude adopts a name set inside Claude (/rename) since cos
-// last named the session, so cos doesn't overwrite it.
+// syncNameFromClaude adopts a name set inside Claude (/rename) since cccos
+// last named the session, so cccos doesn't overwrite it.
 func (m *model) syncNameFromClaude(a *Agent) {
 	t := lastCustomTitle(a.ID)
 	if t == "" || t == a.LastTitle || a.LastTitle == "" {
@@ -124,7 +124,7 @@ func (m *model) checkName(id, name string) error {
 		return fmt.Errorf("name is empty")
 	}
 	switch strings.ToLower(name) {
-	case "chief", "user", "me", "cos", "human":
+	case "chief", "user", "me", "cccos", "human":
 		if a := m.store.Agent(id); a == nil || a.Role != "chief" || !strings.EqualFold(name, "chief") {
 			return fmt.Errorf("%q is reserved", name)
 		}
@@ -137,7 +137,7 @@ func (m *model) checkName(id, name string) error {
 	return nil
 }
 
-// rename names a session (agent or plain) in cos and in Claude.
+// rename names a session (agent or plain) in cccos and in Claude.
 func (m *model) rename(id, name string) (string, error) {
 	name = cleanName(name)
 	if err := m.checkName(id, name); err != nil {
@@ -153,7 +153,7 @@ func (m *model) rename(id, name string) (string, error) {
 	how := ""
 	if p, ok := m.panes[id]; ok && !p.exited.Load() {
 		// running: let Claude do it, so its prompt box and title update too
-		m.queue[id] = append(m.queue[id], &message{From: "cos", To: id, Kind: "cmd", Text: "/rename " + name})
+		m.queue[id] = append(m.queue[id], &message{From: "cccos", To: id, Kind: "cmd", Text: "/rename " + name})
 		m.deliver()
 		if a != nil {
 			p.s.Title, _ = m.agentArgs(a, false)
@@ -278,7 +278,7 @@ func init() {
 		if c.m != nil {
 			return c.m.rename(id, a.Name)
 		}
-		// cos not running: nothing is open in it, so write the record
+		// cccos not running: nothing is open in it, so write the record
 		m := &model{store: c.store}
 		name := cleanName(a.Name)
 		if err := m.checkName(id, name); err != nil {
@@ -299,7 +299,7 @@ func init() {
 
 func cmdRename(args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: cos rename <worker|task|stream|session id> <new name>")
+		return fmt.Errorf("usage: cccos rename <worker|task|stream|session id> <new name>")
 	}
 	var out string
 	if err := call("rename", map[string]string{"target": args[0], "name": strings.Join(args[1:], " ")}, &out); err != nil {

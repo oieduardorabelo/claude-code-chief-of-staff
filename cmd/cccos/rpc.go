@@ -22,7 +22,7 @@ type rpcResp struct {
 	Error  string          `json:"error,omitempty"`
 }
 
-// rpcCtx is what a handler can touch. m is nil when cos (the TUI) is not
+// rpcCtx is what a handler can touch. m is nil when cccos (the TUI) is not
 // running and the CLI edits the store directly.
 type rpcCtx struct {
 	store *Store
@@ -31,9 +31,12 @@ type rpcCtx struct {
 
 type handler func(c *rpcCtx, p json.RawMessage) (any, error)
 
-var errNeedTUI = errors.New("cos is not running: start `cos` first")
+var errNeedTUI = errors.New("cccos is not running: start `cccos` first")
 
-func socketPath() string { return filepath.Join(cosHome(), "cos.sock") }
+func socketPath() string { return filepath.Join(cosHome(), "cccos.sock") }
+
+// legacySocket is where cockpits from before the rename listen.
+func legacySocket() string { return filepath.Join(cosHome(), "cos.sock") }
 
 var handlers = map[string]handler{
 	"board": func(c *rpcCtx, _ json.RawMessage) (any, error) {
@@ -137,9 +140,11 @@ func handle(c *rpcCtx, req rpcReq) rpcResp {
 // loop so they run on the same goroutine as the UI.
 func listen() (net.Listener, error) {
 	p := socketPath()
-	if c, err := net.DialTimeout("unix", p, 300*time.Millisecond); err == nil {
-		c.Close()
-		return nil, fmt.Errorf("cos is already running (%s)", p)
+	for _, sp := range []string{p, legacySocket()} {
+		if c, err := net.DialTimeout("unix", sp, 300*time.Millisecond); err == nil {
+			c.Close()
+			return nil, fmt.Errorf("cccos is already running (%s)", sp)
+		}
 	}
 	_ = os.Remove(p)
 	ln, err := net.Listen("unix", p)
@@ -186,8 +191,8 @@ func serveConn(conn net.Conn) {
 
 // ---------- client ----------
 
-// call runs a method on the running cos, or directly on the store when
-// cos is not running.
+// call runs a method on the running cccos, or directly on the store when
+// cccos is not running.
 func call(method string, params any, out any) error {
 	pb, err := json.Marshal(params)
 	if err != nil {
@@ -220,13 +225,16 @@ func callSocket(method string, params any, out any, timeout time.Duration) error
 	return decodeResp(resp, out)
 }
 
-var errNoSocket = errors.New("cos is not running")
+var errNoSocket = errors.New("cccos is not running")
 
 func roundTrip(req rpcReq, timeout time.Duration) (rpcResp, error) {
 	var resp rpcResp
 	conn, err := net.DialTimeout("unix", socketPath(), time.Second)
 	if err != nil {
-		return resp, errNoSocket
+		// an older cockpit (before the rename) may be the one running
+		if conn, err = net.DialTimeout("unix", legacySocket(), time.Second); err != nil {
+			return resp, errNoSocket
+		}
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
@@ -235,7 +243,7 @@ func roundTrip(req rpcReq, timeout time.Duration) (rpcResp, error) {
 	}
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
-		return resp, fmt.Errorf("no reply from cos: %w", err)
+		return resp, fmt.Errorf("no reply from cccos: %w", err)
 	}
 	return resp, json.Unmarshal(line, &resp)
 }

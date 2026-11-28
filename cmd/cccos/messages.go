@@ -41,7 +41,7 @@ func (m *model) resolve(to string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(to)) {
 	case "user", "me", "human":
 		return toUser, nil
-	case "chief", "chief of staff", "cos":
+	case "chief", "chief of staff", "cccos":
 		if id := m.chiefID(); id != "" {
 			return id, nil
 		}
@@ -61,8 +61,8 @@ func (m *model) who(id string) string {
 	if id == toUser {
 		return "the user"
 	}
-	if id == "cos" {
-		return "cos"
+	if id == "cccos" {
+		return "cccos"
 	}
 	if a := m.store.Agent(id); a != nil {
 		if a.Role == "chief" {
@@ -144,9 +144,9 @@ func (m *model) deliver() {
 			if b.Len() > 0 {
 				b.WriteString("\n\n")
 			}
-			fmt.Fprintf(&b, "[cos] Message from %s:\n%s", m.who(msg.From), msg.Text)
-			if msg.From != toUser && msg.From != "cos" {
-				fmt.Fprintf(&b, "\n(Reply with the cos message tool, to: %q.)", m.replyName(msg.From))
+			fmt.Fprintf(&b, "[cccos] Message from %s:\n%s", m.who(msg.From), msg.Text)
+			if msg.From != toUser && msg.From != "cccos" {
+				fmt.Fprintf(&b, "\n(Reply with the cccos message tool, to: %q.)", m.replyName(msg.From))
 			}
 		}
 		text := b.String()

@@ -7,7 +7,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// noMouse turns off mouse capture (cos -no-mouse), for native text selection.
+// noMouse turns off mouse capture (cccos -no-mouse), for native text selection.
 var noMouse bool
 
 // listTop is the screen row of the first list row in every left view

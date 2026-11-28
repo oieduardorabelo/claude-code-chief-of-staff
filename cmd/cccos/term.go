@@ -21,7 +21,7 @@ import (
 // prog is set in main so pane goroutines can wake the UI.
 var prog *tea.Program
 
-// paneSettings is the --settings JSON (hooks) given to every claude cos runs.
+// paneSettings is the --settings JSON (hooks) given to every claude cccos runs.
 var paneSettings string
 
 type paneOutputMsg struct{}
@@ -30,7 +30,7 @@ type paneExitMsg struct {
 	err error
 }
 
-// pane is a claude session running inside cos, on its own pty, drawn by a
+// pane is a claude session running inside cccos, on its own pty, drawn by a
 // virtual terminal emulator.
 type pane struct {
 	s      *Session
@@ -127,12 +127,12 @@ func (p *pane) write(s string) { p.in.push([]byte(s)) }
 func (p *pane) paste(s string) { p.write("\x1b[200~" + s + "\x1b[201~") }
 
 // childEnv is our env minus anything that tells claude which outer
-// terminal or parent session it runs in: inside cos, the terminal is
-// cos's emulator and every agent is a top-level session.
+// terminal or parent session it runs in: inside cccos, the terminal is
+// cccos's emulator and every agent is a top-level session.
 func childEnv() []string {
 	drop := []string{"TERM=", "TERM_PROGRAM=", "TERM_PROGRAM_VERSION=", "COLORTERM=",
 		"GHOSTTY_", "ITERM_", "KITTY_", "WEZTERM_", "ALACRITTY_", "TMUX", "ZELLIJ", "VSCODE_", "LC_TERMINAL",
-		// markers of a parent claude session (set when cos runs from inside one);
+		// markers of a parent claude session (set when cccos runs from inside one);
 		// a worker must be its own top-level session
 		"CLAUDECODE=", "CLAUDE_PID=", "CLAUDE_EFFORT=", "CLAUDE_CODE_ENTRYPOINT=", "CLAUDE_CODE_EXECPATH=",
 		"CLAUDE_CODE_SESSION_ID=", "CLAUDE_CODE_SESSION_ATTENDED=", "CLAUDE_CODE_CHILD_",
@@ -319,7 +319,7 @@ func (p *pane) render(focused bool) []string {
 	return lines
 }
 
-// sendKey forwards a key press from cos to the child.
+// sendKey forwards a key press from cccos to the child.
 func (p *pane) sendKey(k tea.KeyMsg) {
 	p.scroll = 0 // typing jumps back to live
 	if p.exited.Load() {

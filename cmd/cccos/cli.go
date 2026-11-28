@@ -10,22 +10,23 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-const usage = `cos — chief of staff for your Claude sessions
+const usage = `cccos — Claude Code Chief of Staff
 
-  cos [-no-chief] [-no-mouse]           open the cockpit (TUI), with the chief on the right
-                                        (-no-mouse: plain terminal text selection, no wheel)
-  cos board                             print the board
-  cos stream add <name> [-dir D] [-goal G] [-p 1|2|3]
-  cos task add <stream> <title> [-brief B]
-  cos task set <task> <todo|doing|blocked|done|dropped> [-note N]
-  cos worker start <task>               start a worker in the running cockpit
-  cos msg <to> <text> [-from F]         message an agent (chief, w-1a2b, user)
-  cos adopt <session id> [task]         make a past claude session a worker (no task = new one)
-  cos rename <worker|task|stream|session> <name>   rename; sessions are renamed in Claude too
-  cos export [-o file] [-days N]        board + journal as markdown
-  cos sessions                          list all claude sessions (plain text)
+  cccos [-no-chief] [-no-mouse]         open the cockpit, with the chief on the right
+                                        (-no-mouse: plain text selection, no wheel)
+  cccos board                           print the board
+  cccos stream add <name> [-dir D] [-goal G] [-p 1|2|3]
+  cccos task add <stream> <title> [-brief B]
+  cccos task set <task> <status> [-note N]
+                                        status: todo|doing|blocked|done|dropped
+  cccos worker start <task>             start a worker in the running cockpit
+  cccos msg <to> <text> [-from F]       message an agent (chief, w-1a2b, user)
+  cccos adopt <session id> [task]       make a past session a worker (no task = new)
+  cccos rename <target> <name>          worker, task, stream or session; synced to Claude
+  cccos export [-o file] [-days N]      board and journal as markdown
+  cccos sessions                        list all Claude sessions
 
-State lives in ~/.cos (override with COS_HOME).`
+State lives in ~/.cccos (override with CCCOS_HOME).`
 
 func main() {
 	if len(os.Args) < 2 || strings.HasPrefix(os.Args[1], "-no-") {
@@ -36,7 +37,7 @@ func main() {
 			case "-no-mouse":
 				noMouse = true
 			default:
-				fmt.Fprintf(os.Stderr, "cos: unknown flag %s\n\n%s\n", a, usage)
+				fmt.Fprintf(os.Stderr, "cccos: unknown flag %s\n\n%s\n", a, usage)
 				os.Exit(2)
 			}
 		}
@@ -73,7 +74,7 @@ func main() {
 		err = fmt.Errorf("unknown command %q\n\n%s", os.Args[1], usage)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cos:", err)
+		fmt.Fprintln(os.Stderr, "cccos:", err)
 		os.Exit(1)
 	}
 }
@@ -84,12 +85,12 @@ var noChief bool
 func runTUI() {
 	st, err := OpenStore()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cos:", err)
+		fmt.Fprintln(os.Stderr, "cccos:", err)
 		os.Exit(1)
 	}
 	ln, err := listen()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cos:", err)
+		fmt.Fprintln(os.Stderr, "cccos:", err)
 		os.Exit(1)
 	}
 	defer func() { ln.Close(); os.Remove(socketPath()) }()
@@ -109,13 +110,13 @@ func runTUI() {
 		st.SetResume(running) // resumed on next launch
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cos:", err)
+		fmt.Fprintln(os.Stderr, "cccos:", err)
 		os.Exit(1)
 	}
 }
 
 // parse splits args into positionals and flags, so flags may come anywhere
-// ("cos task add web 'fix x' -brief y").
+// ("cccos task add web 'fix x' -brief y").
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for len(args) > 0 {
@@ -133,7 +134,7 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 
 func cmdStream(args []string) error {
 	if len(args) == 0 || args[0] != "add" {
-		return fmt.Errorf("usage: cos stream add <name> [-dir D] [-goal G] [-p 1|2|3]")
+		return fmt.Errorf("usage: cccos stream add <name> [-dir D] [-goal G] [-p 1|2|3]")
 	}
 	fs := flag.NewFlagSet("stream add", flag.ContinueOnError)
 	cwd, _ := os.Getwd()
@@ -161,7 +162,7 @@ func cmdStream(args []string) error {
 
 func cmdTask(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: cos task add|set ...")
+		return fmt.Errorf("usage: cccos task add|set ...")
 	}
 	switch args[0] {
 	case "add":
@@ -172,7 +173,7 @@ func cmdTask(args []string) error {
 			return err
 		}
 		if len(pos) < 2 {
-			return fmt.Errorf("usage: cos task add <stream> <title> [-brief B]")
+			return fmt.Errorf("usage: cccos task add <stream> <title> [-brief B]")
 		}
 		var t Task
 		if err := call("task.add", map[string]any{"stream": pos[0], "title": strings.Join(pos[1:], " "), "brief": *brief}, &t); err != nil {
@@ -187,7 +188,7 @@ func cmdTask(args []string) error {
 			return err
 		}
 		if len(pos) < 1 {
-			return fmt.Errorf("usage: cos task set <task> <status> [-note N]")
+			return fmt.Errorf("usage: cccos task set <task> <status> [-note N]")
 		}
 		status := ""
 		if len(pos) > 1 {
@@ -206,7 +207,7 @@ func cmdTask(args []string) error {
 
 func cmdWorker(args []string) error {
 	if len(args) < 2 || args[0] != "start" {
-		return fmt.Errorf("usage: cos worker start <task>")
+		return fmt.Errorf("usage: cccos worker start <task>")
 	}
 	var a Agent
 	if err := call("worker.start", map[string]any{"task": args[1]}, &a); err != nil {
@@ -286,7 +287,7 @@ func cmdMsg(args []string) error {
 		return err
 	}
 	if len(pos) < 2 {
-		return fmt.Errorf("usage: cos msg <to> <text>")
+		return fmt.Errorf("usage: cccos msg <to> <text>")
 	}
 	var out string
 	if err := call("agent.message", map[string]any{"from": *from, "to": pos[0], "text": strings.Join(pos[1:], " ")}, &out); err != nil {
@@ -315,7 +316,7 @@ func cmdSessions() error {
 
 func cmdAdopt(args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: cos adopt <session id> [task]   (no task = create one from the session)")
+		return fmt.Errorf("usage: cccos adopt <session id> [task]   (no task = create one from the session)")
 	}
 	task := ""
 	if len(args) == 2 {

@@ -12,7 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// tempHomes points cos and claude at empty temp dirs.
+// tempHomes points cccos and claude at empty temp dirs.
 func tempHomes(t *testing.T) string {
 	t.Helper()
 	t.Setenv("COS_HOME", t.TempDir())
@@ -215,11 +215,11 @@ func TestHookSettingsJSON(t *testing.T) {
 			Hooks []struct{ Type, Command string }
 		}
 	}
-	if err := json.Unmarshal([]byte(hookSettings("/opt/my cos/cos")), &v); err != nil {
+	if err := json.Unmarshal([]byte(hookSettings("/opt/my cccos/cccos")), &v); err != nil {
 		t.Fatal(err)
 	}
 	h := v.Hooks["Stop"][0].Hooks[0]
-	if h.Type != "command" || h.Command != "'/opt/my cos/cos' hook" {
+	if h.Type != "command" || h.Command != "'/opt/my cccos/cccos' hook" {
 		t.Fatalf("bad hook: %+v", h)
 	}
 }

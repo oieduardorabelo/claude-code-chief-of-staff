@@ -184,9 +184,9 @@ func (m *model) askAdopt(s *Session) tea.Cmd {
 				return err
 			}
 			if p, ok := m.panes[s.ID]; ok {
-				// reopen so it gets the worker prompt and cos tools
+				// reopen so it gets the worker prompt and cccos tools
 				p.close()
-				m.status = a.Label() + " adopted on " + a.Task + " · open it again (enter) to give it the cos tools"
+				m.status = a.Label() + " adopted on " + a.Task + " · open it again (enter) to give it the cccos tools"
 				return nil
 			}
 			m.status = a.Label() + " adopted on " + a.Task + " · enter opens it as a worker"
@@ -196,7 +196,7 @@ func (m *model) askAdopt(s *Session) tea.Cmd {
 
 // ---------- restart recovery ----------
 
-// SetResume marks which agents were running when cos quit.
+// SetResume marks which agents were running when cccos quit.
 func (s *Store) SetResume(running map[string]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -206,7 +206,7 @@ func (s *Store) SetResume(running map[string]bool) {
 	_ = s.saveLocked()
 }
 
-// resumeAgents restarts workers that were running when cos last quit.
+// resumeAgents restarts workers that were running when cccos last quit.
 func (m *model) resumeAgents() {
 	var names []string
 	for _, a := range m.store.Agents {
@@ -219,9 +219,9 @@ func (m *model) resumeAgents() {
 		if _, err := m.openAgent(a, false, false); err != nil {
 			continue
 		}
-		m.store.Log("agent.resume", a.ID, "after cos restart")
-		m.queue[a.ID] = append(m.queue[a.ID], &message{From: "cos", To: a.ID, When: time.Now(),
-			Text: "cos was restarted and this session was resumed. If your task is not finished, continue it; " +
+		m.store.Log("agent.resume", a.ID, "after cccos restart")
+		m.queue[a.ID] = append(m.queue[a.ID], &message{From: "cccos", To: a.ID, When: time.Now(),
+			Text: "cccos was restarted and this session was resumed. If your task is not finished, continue it; " +
 				"if it is, make sure you reported it."})
 		names = append(names, a.Label())
 	}
@@ -229,7 +229,7 @@ func (m *model) resumeAgents() {
 	if len(names) > 0 {
 		m.status = "resumed " + strings.Join(names, ", ")
 		if c := m.chiefID(); c != "" {
-			_, _ = m.send("cos", c, "", "cos was restarted. Resumed workers: "+strings.Join(names, ", ")+".")
+			_, _ = m.send("cccos", c, "", "cccos was restarted. Resumed workers: "+strings.Join(names, ", ")+".")
 		}
 	}
 }
@@ -267,7 +267,7 @@ func exportMarkdown(st *Store, evs []Event, days int) string {
 		}
 		return id
 	}
-	fmt.Fprintf(&b, "# cos board — %s\n\n", time.Now().Format("Mon 2 Jan 2006 15:04"))
+	fmt.Fprintf(&b, "# cccos board — %s\n\n", time.Now().Format("Mon 2 Jan 2006 15:04"))
 	streams := append([]*Stream(nil), st.Streams...)
 	sort.SliceStable(streams, func(i, j int) bool { return streams[i].Priority < streams[j].Priority })
 	if len(streams) == 0 {

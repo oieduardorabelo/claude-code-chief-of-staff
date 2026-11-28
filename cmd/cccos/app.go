@@ -89,7 +89,7 @@ type model struct {
 	fullW  int
 	here   string
 	home   string
-	exe    string // absolute path of this cos binary, given to agents
+	exe    string // absolute path of this cccos binary, given to agents
 	status string
 	armed  string // action armed for confirm-by-pressing-again
 	ask    *askState
@@ -107,7 +107,7 @@ type model struct {
 	queue      map[string][]*message // undelivered messages per recipient session
 	mail       []*message            // messages to the user
 
-	panes     map[string]*pane // claude sessions running inside cos, by session id
+	panes     map[string]*pane // claude sessions running inside cccos, by session id
 	active    *pane            // pane shown on the right
 	focusPane bool             // keys go to the active pane
 	hidePane  bool             // right panel hidden (sessions keep running)
@@ -308,7 +308,7 @@ func (m model) quit(armed string) (tea.Model, tea.Cmd) {
 	}
 	if n > 0 && armed != "quit" {
 		m.armed = "quit"
-		m.status = fmt.Sprintf("%d session(s) running: they stop now and resume when you start cos again. press again to quit", n)
+		m.status = fmt.Sprintf("%d session(s) running: they stop now and resume when you start cccos again. press again to quit", n)
 		return m, nil
 	}
 	return m, tea.Quit
@@ -380,10 +380,10 @@ func (m *model) cosCmd() string {
 	if m.exe != "" {
 		return m.exe
 	}
-	return "cos"
+	return "cccos"
 }
 
-func workerPrompt(cos string, a *Agent, t *Task, st *Stream) string {
+func workerPrompt(cccos string, a *Agent, t *Task, st *Stream) string {
 	goal := ""
 	if st.Goal != "" {
 		goal = " — " + st.Goal
@@ -392,7 +392,7 @@ func workerPrompt(cos string, a *Agent, t *Task, st *Stream) string {
 	if brief == "" {
 		brief = "(no brief beyond the title)"
 	}
-	return fmt.Sprintf(`You are worker %[1]s, run by cos, the user's chief-of-staff tool. You were started to do one task.
+	return fmt.Sprintf(`You are worker %[1]s, run by cccos, the user's chief-of-staff tool. You were started to do one task.
 
 Stream: %[2]s%[3]s
 Task %[4]s: %[5]s
@@ -400,7 +400,7 @@ Brief: %[6]s
 
 Rules:
 - Work only on this task, in %[7]s.
-- Use the cos MCP tools to coordinate:
+- Use the cccos MCP tools to coordinate:
     report(status=progress|blocked|done, summary): keep the board current; call it at milestones,
       when blocked, and when finished (summary = what you did and how to verify it)
     ask_chief(question): when you need a decision or information you cannot find yourself
@@ -408,10 +408,10 @@ Rules:
     message(to, text): talk to another agent, the chief, or the user
     board(): see all streams, tasks and agents
 - After report(blocked), ask_chief or report(done), stop and wait: answers and new
-  instructions arrive as messages starting with "[cos] Message from ...".
+  instructions arrive as messages starting with "[cccos] Message from ...".
 - Messages from the user or the chief take priority over your original plan.
-- If the cos tools are missing, use the CLI instead: %[8]s task set %[4]s <doing|blocked|done> -note "...".`,
-		a.Label(), st.Name, goal, t.ID, t.Title, brief, a.Dir, cos)
+- If the cccos tools are missing, use the CLI instead: %[8]s task set %[4]s <doing|blocked|done> -note "...".`,
+		a.Label(), st.Name, goal, t.ID, t.Title, brief, a.Dir, cccos)
 }
 
 // startWorker creates a new worker agent for a task and runs it in a pane.
@@ -530,7 +530,7 @@ func (m model) tabs() string {
 			parts = append(parts, sDim.Render(n))
 		}
 	}
-	return sTitle.Render("cos") + "  " + strings.Join(parts, sDim.Render(" │ "))
+	return sTitle.Render("cccos") + "  " + strings.Join(parts, sDim.Render(" │ "))
 }
 
 // footer is the status line, the ask prompt, or the given help.

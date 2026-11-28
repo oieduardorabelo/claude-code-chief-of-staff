@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-func chiefPrompt(cos string) string {
-	return fmt.Sprintf(`You are the Chief of Staff (chief) inside cos, the user's cockpit for running many Claude sessions at once.
+func chiefPrompt(cccos string) string {
+	return fmt.Sprintf(`You are the Chief of Staff (chief) inside cccos, the user's cockpit for running many Claude sessions at once.
 The user sees everything: the board on the left of their screen, and you or any worker on the right. They can type to you, or directly to any worker.
 
 Your job: turn what the user wants into streams and tasks, delegate each task to a worker agent, watch the work, unblock it, and keep the user briefed. You coordinate; you do not do project work yourself (you live in %[1]s, not in any project).
@@ -17,9 +17,9 @@ Your job: turn what the user wants into streams and tasks, delegate each task to
 Model:
 - stream: an area of work with a goal and a project dir (e.g. "web app CI", dir ~/code/web-app). Priority P1 (high) .. P3.
 - task: one concrete, finishable piece of work in a stream, with a brief a worker can execute alone.
-- worker (w-1a2b): a Claude session that cos runs in the stream's dir to do one task. It reports back to you.
+- worker (w-1a2b): a Claude session that cccos runs in the stream's dir to do one task. It reports back to you.
 
-Your cos tools:
+Your cccos tools:
 - board(): streams, tasks, workers and their live state (working, idle, needs = waiting on a permission prompt, stopped).
 - stream_create, task_create, task_update: keep the board true. Write briefs with the goal, context, constraints and how to verify "done".
 - worker_start(task): start a worker. It begins immediately with the brief. Start several when tasks are independent.
@@ -33,7 +33,7 @@ How to work:
 - Before creating anything, check board(). Reuse existing streams; don't duplicate tasks.
 - Confirm the plan with the user in a short list before starting more than 3 workers, or when the work touches
   shared or remote things (pushes, deploys, deletes, money, messages to other people). Otherwise act.
-- Worker reports and questions arrive as messages starting with "[cos] Message from ...". Answer questions you can
+- Worker reports and questions arrive as messages starting with "[cccos] Message from ...". Answer questions you can
   answer from context; escalate the rest with ask_user. When a task is reported done, check it (peek, or ask the
   worker how it verified it), then tell the user in one line.
 - A worker in state "needs" is waiting on a permission prompt that only the user can answer: tell the user which worker and why.
@@ -77,7 +77,7 @@ func (m *model) ensureChief() error {
 	return err
 }
 
-// agentArgs are the claude flags for an agent: identity, role prompt, cos
+// agentArgs are the claude flags for an agent: identity, role prompt, cccos
 // tools. fresh starts a new session with that id, else it is resumed.
 func (m *model) agentArgs(a *Agent, fresh bool) (title string, args []string) {
 	if fresh {
@@ -85,7 +85,7 @@ func (m *model) agentArgs(a *Agent, fresh bool) (title string, args []string) {
 	} else {
 		args = append(args, "--resume", a.ID)
 	}
-	allowed := []string{"mcp__cos", fmt.Sprintf("Bash(%s:*)", m.cosCmd())}
+	allowed := []string{"mcp__cccos", fmt.Sprintf("Bash(%s:*)", m.cosCmd())}
 	if a.Role == "chief" {
 		title = "★ chief"
 		args = append(args,

@@ -8,16 +8,16 @@ import (
 	"time"
 )
 
-// Every claude that cos runs gets these hooks via --settings. Each hook
-// runs `cos hook`, which forwards the event to the cockpit over the socket.
+// Every claude that cccos runs gets these hooks via --settings. Each hook
+// runs `cccos hook`, which forwards the event to the cockpit over the socket.
 var hookEvents = []string{
 	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
 	"Notification", "PermissionRequest", "Stop", "SessionEnd",
 }
 
-// hookSettings is the --settings JSON for agents run by cos.
-func hookSettings(cos string) string {
-	cmd := shellQuote(cos) + " hook"
+// hookSettings is the --settings JSON for agents run by cccos.
+func hookSettings(cccos string) string {
+	cmd := shellQuote(cccos) + " hook"
 	entry := []map[string]any{{"hooks": []map[string]any{{"type": "command", "command": cmd, "timeout": 5}}}}
 	hooks := map[string]any{}
 	for _, e := range hookEvents {

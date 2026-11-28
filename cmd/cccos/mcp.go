@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// `cos mcp -agent <session id>` is an MCP server (stdio, newline-delimited
-// JSON-RPC) that cos plugs into every agent it starts. Each tool call is
+// `cccos mcp -agent <session id>` is an MCP server (stdio, newline-delimited
+// JSON-RPC) that cccos plugs into every agent it starts. Each tool call is
 // forwarded to the cockpit over the socket.
 
 type mcpTool struct {
@@ -31,7 +31,7 @@ func obj(props map[string]any, required ...string) map[string]any {
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
 var workerTools = []mcpTool{
-	{"report", "Report progress on your task to cos. Updates the board and tells the chief. " +
+	{"report", "Report progress on your task to cccos. Updates the board and tells the chief. " +
 		"Use status=progress for milestones, blocked when you need something you cannot get yourself, done when the task is finished.",
 		obj(map[string]any{
 			"status":  map[string]any{"type": "string", "enum": []string{"progress", "blocked", "done"}},
@@ -43,7 +43,7 @@ var workerTools = []mcpTool{
 	{"message", "Send a message to another agent (by name, e.g. w-1a2b), to the chief, or to the user. " +
 		"It is typed into their conversation when they are idle.",
 		obj(map[string]any{"to": str(`"chief", "user", or an agent name like w-1a2b`), "text": str("The message.")}, "to", "text")},
-	{"board", "Show the whole cos board: streams, tasks, statuses and agents.", obj(map[string]any{})},
+	{"board", "Show the whole cccos board: streams, tasks, statuses and agents.", obj(map[string]any{})},
 }
 
 var chiefTools = []mcpTool{
@@ -124,8 +124,8 @@ func mcpHandle(agent, role, method string, params json.RawMessage) (any, error) 
 		return map[string]any{
 			"protocolVersion": p.ProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "cos", "version": "0.3"},
-			"instructions":    "cos is the user's chief-of-staff cockpit. Use these tools to report on your task and talk to the chief and other agents.",
+			"serverInfo":      map[string]any{"name": "cccos", "version": "0.3"},
+			"instructions":    "cccos is the user's chief-of-staff cockpit. Use these tools to report on your task and talk to the chief and other agents.",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
@@ -252,9 +252,9 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 }
 
 // mcpConfig is the --mcp-config JSON for one agent.
-func mcpConfig(cos, agentID, role string) string {
+func mcpConfig(cccos, agentID, role string) string {
 	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		"cos": map[string]any{"type": "stdio", "command": cos, "args": []string{"mcp", "-agent", agentID, "-role", role}},
+		"cccos": map[string]any{"type": "stdio", "command": cccos, "args": []string{"mcp", "-agent", agentID, "-role", role}},
 	}})
 	return string(b)
 }

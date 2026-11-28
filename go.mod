@@ -1,4 +1,4 @@
-module github.com/oieduardorabelo/cos
+module github.com/oieduardorabelo/claude-code-chief-of-staff
 
 go 1.24.2
 

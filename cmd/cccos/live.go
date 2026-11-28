@@ -10,7 +10,7 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-// Live states of a claude session running inside cos, fed by hooks.
+// Live states of a claude session running inside cccos, fed by hooks.
 const (
 	stStarting = "starting"
 	stWorking  = "working"

@@ -95,7 +95,7 @@ func cachePath() string {
 	if err != nil {
 		d = os.TempDir()
 	}
-	return filepath.Join(d, "cos", "index.json")
+	return filepath.Join(d, "cccos", "index.json")
 }
 
 func loadCache() *cacheFile {

@@ -43,9 +43,9 @@ type Agent struct {
 	Task    string    `json:"task,omitempty"`
 	Dir     string    `json:"dir"`
 	Created time.Time `json:"created"`
-	Resume  bool      `json:"resume,omitempty"` // was running when cos quit
+	Resume  bool      `json:"resume,omitempty"` // was running when cccos quit
 	Name    string    `json:"name,omitempty"`   // your name for it; also its Claude session name
-	// LastTitle is the Claude session name cos last applied, to tell a
+	// LastTitle is the Claude session name cccos last applied, to tell a
 	// rename done inside Claude (/rename) from our own.
 	LastTitle string `json:"lastTitle,omitempty"`
 }
@@ -82,10 +82,25 @@ type Store struct {
 }
 
 func cosHome() string {
-	if d := os.Getenv("COS_HOME"); d != "" {
-		return d
+	for _, env := range []string{"CCCOS_HOME", "COS_HOME"} {
+		if d := os.Getenv(env); d != "" {
+			return d
+		}
 	}
-	return filepath.Join(home(), ".cos")
+	d := filepath.Join(home(), ".cccos")
+	if _, err := os.Stat(d); err != nil {
+		// installs from before the rename keep their state where it is:
+		// the chief's Claude session is tied to the ~/.cos/chief path
+		if legacy := filepath.Join(home(), ".cos"); dirExists(legacy) {
+			return legacy
+		}
+	}
+	return d
+}
+
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 func OpenStore() (*Store, error) {
