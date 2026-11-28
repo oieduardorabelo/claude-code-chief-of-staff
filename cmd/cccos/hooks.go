@@ -69,7 +69,7 @@ func (m *model) onHook(in hookInput) {
 	cur := m.stateOf(id).State
 	switch in.Event {
 	case "SessionStart":
-		if cur == stStarting || cur == stStopped {
+		if cur == stStarting || cur == stStopped || (cur == stNeeds && strings.HasPrefix(m.stateOf(id).Msg, "trust")) {
 			m.setLive(id, stIdle, "")
 		}
 	// no hook fires when you answer a permission prompt; the next tool or

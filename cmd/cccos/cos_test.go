@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -292,5 +293,150 @@ func TestChiefHasOnlyCccosTools(t *testing.T) {
 	}
 	if strings.Contains(joined, "Bash(") {
 		t.Error("chief must not be allowed to run commands")
+	}
+}
+
+func gitRepo(t *testing.T) string {
+	t.Helper()
+	d := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", d}, args...)...).CombinedOutput(); err != nil {
+			t.Skipf("git: %v %s", err, out)
+		}
+	}
+	return d
+}
+
+func trustInClaude(t *testing.T, claudeDir, dir string) {
+	t.Helper()
+	root := gitOut(dir, "rev-parse", "--show-toplevel")
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	b, _ := json.Marshal(map[string]any{"projects": map[string]any{root: map[string]any{"hasTrustDialogAccepted": true}}})
+	os.WriteFile(filepath.Join(claudeDir, ".claude.json"), b, 0o600)
+}
+
+func TestMigrationFromV1(t *testing.T) {
+	tempHomes(t)
+	dir := t.TempDir()
+	old := `{"seq":1,"streams":[{"id":"web","name":"web","dir":"` + dir + `","priority":2}],` +
+		`"tasks":[{"id":"t1","stream":"web","title":"x","status":"todo"}],"agents":[{"id":"aaaa1111","role":"worker","task":"t1","dir":"` + dir + `"}]}`
+	os.WriteFile(filepath.Join(cosHome(), "state.json"), []byte(old), 0o644)
+	st, err := OpenStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Version != storeVersion || len(st.Repos) != 1 || len(st.Stream("web").Repos) != 1 {
+		t.Fatalf("not migrated: v%d repos=%d", st.Version, len(st.Repos))
+	}
+	if got := st.TaskRepos(st.Task("t1")); len(got) != 1 || got[0].Path == "" {
+		t.Fatal("old task should use its stream's repo")
+	}
+	if st.Agents[0].Repo == "" {
+		t.Fatal("old worker should point at its repo")
+	}
+}
+
+func TestManyToMany(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	api, web := t.TempDir(), t.TempDir()
+	a, _ := st.AddStreamRepos("auth v2", []string{api, web}, "", 1, toLinks([]string{"PROJ-1"}))
+	b, _ := st.AddStreamRepos("billing", []string{api}, "", 2, nil)
+	one, _ := st.AddStreamRepos("one-offs", nil, "", 3, nil)
+	if len(st.Repos) != 2 || len(a.Repos) != 2 || b.Repos[0] != a.Repos[0] || len(one.Repos) != 0 {
+		t.Fatalf("repos not shared: %d %v %v", len(st.Repos), a.Repos, b.Repos)
+	}
+	r, _ := st.AddRequest("login is slow", "users wait 5s", "user", nil)
+	t1, _ := st.AddTaskFull("auth-v2", "cache tokens", "", nil, r.ID, nil)
+	t2, _ := st.AddTaskFull("billing", "profile api", "", []string{web, api}, r.ID, nil)
+	if len(st.TaskRepos(t1)) != 2 || repoNames(st.TaskRepos(t2)) == "" {
+		t.Fatal("task repos")
+	}
+	if _, err := st.AddTaskFull("billing", "x", "", nil, "r99", nil); err == nil {
+		t.Fatal("unknown request accepted")
+	}
+	if _, err := st.LinkTo(t2.ID, "https://github.com/o/r/pull/1", "PR"); err != nil {
+		t.Fatal(err)
+	}
+	st.LinkTo(t2.ID, "https://github.com/o/r/pull/1", "PR") // no duplicate
+	if len(st.Task(t2.ID).Links) != 1 {
+		t.Fatal("duplicate link")
+	}
+}
+
+func TestPlacement(t *testing.T) {
+	cd := tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	plain := t.TempDir()
+	trusted, untrusted := gitRepo(t), gitRepo(t)
+	trustInClaude(t, cd, trusted)
+	repo := func(p string) *Repo { st.mu.Lock(); defer st.mu.Unlock(); r, _ := st.ensureRepoLocked(p); return r }
+	rp, rt, ru := repo(plain), repo(trusted), repo(untrusted)
+
+	// trusted git repo: Claude makes a worktree
+	a1 := &Agent{ID: newUUID(), Role: "worker"}
+	pl, err := m.place(a1, []*Repo{rt})
+	if err != nil || pl.worktree == "" || pl.cwd != rt.Root || !strings.Contains(pl.dir, ".claude/worktrees/cccos-"+a1.Short()) || len(pl.locks) != 0 {
+		t.Fatalf("trusted git: %+v %v", pl, err)
+	}
+	if ex, _ := os.ReadFile(filepath.Join(rt.Root, ".git", "info", "exclude")); !strings.Contains(string(ex), "/.claude/worktrees/") {
+		t.Fatal("worktrees not excluded from git status")
+	}
+	// untrusted git repo and plain folder: in place, locked
+	for _, r := range []*Repo{ru, rp} {
+		pl, _ := m.place(&Agent{ID: newUUID(), Role: "worker"}, []*Repo{r})
+		if pl.worktree != "" || len(pl.locks) != 1 || pl.dir != r.Path {
+			t.Fatalf("%s should be used in place with a lock: %+v", r.Name, pl)
+		}
+	}
+	// a running worker holding the plain folder makes the next one wait
+	holder := &Agent{ID: newUUID(), Role: "worker", Locks: []string{rp.ID}}
+	st.AddAgentRec(holder)
+	p, err := startPaneCmd(&Session{ID: holder.ID}, os.TempDir(), 20, 5, "sleep", "5")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer p.close()
+	m.panes[holder.ID] = p
+	if pl, _ := m.place(&Agent{ID: newUUID(), Role: "worker"}, []*Repo{rp}); pl.waitFor != rp.Name {
+		t.Fatalf("should wait for %s: %+v", rp.Name, pl)
+	}
+	// trusted git as an extra repo: cccos makes the worktree itself
+	a2 := &Agent{ID: newUUID(), Role: "worker"}
+	pl, err = m.place(a2, []*Repo{ru, rt})
+	if err != nil || len(pl.extra) != 1 || !dirExists(pl.extra[0]) {
+		t.Fatalf("extra worktree: %+v %v", pl, err)
+	}
+}
+
+func TestBoardViewsShowModel(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	api, web := t.TempDir(), t.TempDir()
+	st.AddStreamRepos("auth", []string{api, web}, "", 1, nil)
+	st.AddStreamRepos("billing", []string{api}, "", 2, nil)
+	r, _ := st.AddRequest("ask", "", "user", nil)
+	t1, _ := st.AddTaskFull("auth", "a", "", nil, r.ID, toLinks([]string{"PROJ-7"}))
+	st.AddTaskFull("billing", "b", "", nil, "", nil)
+	m.enqueue(t1.ID, false, "api")
+	txt := boardText((&rpcCtx{store: st, m: &m}).board())
+	for _, want := range []string{"repos: " + filepath.Base(api) + ", " + filepath.Base(web), "waiting for api", "links: PROJ-7", "r1   ask  -> t1 todo"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("board text missing %q:\n%s", want, txt)
+		}
+	}
+	m.byRepo = true
+	n := 0
+	for _, row := range m.rows() {
+		if row.kind == "task" && row.t.ID == t1.ID {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("a task touching 2 repos should be listed under both, got %d", n)
 	}
 }

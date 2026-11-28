@@ -70,14 +70,31 @@ These come from a real run. The chief got two rounds of requests for three small
 
 ## Concepts
 
+Work rarely maps one-to-one onto repos, so `cccos` keeps these separate and links them many-to-many.
+
 | | |
 |---|---|
-| **stream** | An area of work with a goal and a project directory, priority P1 (high) to P3. |
-| **task** | One finishable piece of work in a stream, with a brief a worker can follow alone. |
-| **worker** | A Claude session that `cccos` runs in the stream's directory to do one task. It reports back with `cccos` tools. |
-| **chief** | A Claude session that plans, delegates and coordinates. It lives in `~/.cccos/chief`, not in your projects. |
+| **request** | Incoming work as it arrived: your ask, a ticket, a message. One request can turn into tasks in several streams, and you can trace what happened to it. |
+| **stream** | A goal or initiative, priority P1 (high) to P3. It can span several repos, and one repo can host several streams. One-off asks live in a stream without repos. |
+| **task** | One finishable piece of work in a stream, with a brief a worker can follow alone. It touches its stream's repos, or its own (one or several). |
+| **repo** | A folder that work happens in. `cccos` registers folders the first time work touches them. |
+| **link** | A ticket key or URL on a request, stream or task. Add it any time: work often starts local and gets a ticket later. |
+| **worker** | A Claude session that `cccos` runs for one task. It reports back with `cccos` tools. |
+| **chief** | A Claude session that plans, delegates and coordinates. It lives in `~/.cccos/chief` and never does work itself. |
 
 Workers report progress, ask questions and message each other through an MCP server that `cccos` gives them. `cccos` types each message into the receiving session once that session is idle. If you have unsent text in its input box, the message waits.
+
+### Parallel workers
+
+Several workers can work in the same repo at once without touching each other's files:
+
+- **Git repos Claude trusts** (you ran `claude` there once and accepted the trust prompt): each worker gets its own worktree and branch, created with Claude's `--worktree`, under `<repo>/.claude/worktrees/`. `cccos` hides that folder from `git status` in your clone only (`.git/info/exclude`). Workers leave their changes on their branch and never push or merge.
+- **Git repos not trusted yet:** the first worker runs in place and shows Claude's trust prompt in its pane (`◆ needs you`). After you accept, later workers get worktrees.
+- **Folders without git:** one worker at a time. The next one shows `⏳ waiting for <folder>` and starts by itself when the first one's task is done.
+
+A task that touches several repos gets one main folder and the others through Claude's `--add-dir`, each isolated the same way. The board flags a repo with `⚠ N active` when several workers are in it, since their branches will need merging.
+
+Links work the same in any environment: `cccos` stores them, and workers keep the linked tracker updated with whatever tools they have, for example a Jira or GitHub MCP server at user scope.
 
 ## Views and keys
 
@@ -92,6 +109,8 @@ Workers report progress, ask questions and message each other through an MCP ser
 | `c` | the chief |
 | `n` / `a` / `w` | new stream / add a task / start a worker on the task |
 | `space` | change task status |
+| `v` | group the board by stream or by repo |
+| `L` | add a link (ticket key or URL) to a task or stream |
 | `m` | message the selected agent (in the inbox: reply) |
 | `r` | rename (also renames the Claude session) |
 | `A` (sessions view) | adopt a past Claude session as a worker |
@@ -107,17 +126,19 @@ In the right pane every key goes to Claude, except `ctrl+]`. The mouse wheel scr
 The same actions are available from a shell. Agents use these too.
 
 ```
-cccos [-no-chief] [-no-mouse]            open the cockpit
-cccos board                              print the board
-cccos stream add <name> [-dir D] [-goal G] [-p 1|2|3]
-cccos task add <stream> <title> [-brief B]
+cccos [-no-chief] [-no-mouse]          open the cockpit
+cccos board                            print the board
+cccos request add <title> [-text T] [-source S] [-link REF]...
+cccos stream add <name> [-repo DIR]... [-goal G] [-p 1|2|3] [-link REF]... [-none]
+cccos task add <stream> <title> [-brief B] [-repo DIR]... [-request r1] [-link REF]...
 cccos task set <task> <todo|doing|blocked|done|dropped> [-note N]
-cccos worker start <task>                start a worker (cockpit must be running)
-cccos msg <to> <text>                    message chief, a worker, or user
-cccos adopt <session id> [task]          make a past Claude session a worker
+cccos link <task|stream|request> <ticket key or URL> [label]
+cccos worker start <task>              start a worker (cockpit must be running)
+cccos msg <to> <text>                  message chief, a worker, or user
+cccos adopt <session id> [task]        make a past Claude session a worker
 cccos rename <worker|task|stream|session> <name>
-cccos export [-o file] [-days N]         board and journal as markdown
-cccos sessions                           list all Claude sessions
+cccos export [-o file] [-days N]       board and journal as markdown
+cccos sessions                         list all Claude sessions
 ```
 
 ## How it works
@@ -126,7 +147,7 @@ cccos sessions                           list all Claude sessions
 
 - `cccos` is the cockpit. It runs each Claude session on its own pseudo-terminal and draws it with the [charmbracelet/x/vt](https://github.com/charmbracelet/x) terminal emulator, so it behaves the same in Ghostty, iTerm2, Terminal.app or anything else.
 - `cccos hook` receives [Claude Code hooks](https://code.claude.com/docs/en/hooks) for prompts, tool calls, stops and permission requests, and turns them into live states and inbox items.
-- `cccos mcp` is the MCP server each agent gets. Workers have `report`, `ask_chief`, `message`, `board`. The chief also has `stream_create`, `task_create`, `task_update`, `worker_start`, `worker_send`, `worker_peek`, `worker_stop`, `rename` and `ask_user`.
+- `cccos mcp` is the MCP server each agent gets. Workers have `report`, `ask_chief`, `message`, `board`, `link`. The chief also has `request_create`, `stream_create`, `task_create`, `task_update`, `worker_start`, `worker_send`, `worker_peek`, `worker_stop`, `link`, `rename` and `ask_user`.
 - The CLI and the hooks talk to the running cockpit over a unix socket (`~/.cccos/cccos.sock`).
 
 State lives in `~/.cccos`, or wherever `CCCOS_HOME` points. `state.json` holds the board and `events.jsonl` the journal.

@@ -19,7 +19,9 @@ type Stream struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Goal      string    `json:"goal,omitempty"`
-	Dir       string    `json:"dir"`
+	Dir       string    `json:"dir"`             // main repo path (kept for display and old boards)
+	Repos     []string  `json:"repos,omitempty"` // repo ids the stream works in
+	Links     []Link    `json:"links,omitempty"`
 	Priority  int       `json:"priority"` // 1 high .. 3 low
 	Collapsed bool      `json:"collapsed,omitempty"`
 	Created   time.Time `json:"created"`
@@ -33,6 +35,9 @@ type Task struct {
 	Status  string    `json:"status"`
 	Note    string    `json:"note,omitempty"`
 	Agents  []string  `json:"agents,omitempty"`
+	Repos   []string  `json:"repos,omitempty"`   // repo ids; empty = the stream's
+	Request string    `json:"request,omitempty"` // the request it came from
+	Links   []Link    `json:"links,omitempty"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 }
@@ -48,6 +53,12 @@ type Agent struct {
 	// LastTitle is the Claude session name cccos last applied, to tell a
 	// rename done inside Claude (/rename) from our own.
 	LastTitle string `json:"lastTitle,omitempty"`
+
+	Repo     string   `json:"repo,omitempty"`     // main repo id
+	Worktree string   `json:"worktree,omitempty"` // claude --worktree name, if isolated
+	Branch   string   `json:"branch,omitempty"`   // worktree branch, if isolated
+	Extra    []string `json:"extra,omitempty"`    // more folders (--add-dir)
+	Locks    []string `json:"locks,omitempty"`    // repo ids it uses in place
 }
 
 // Label is how people and agents refer to an agent: its name, else w-xxxx.
@@ -73,12 +84,16 @@ type Event struct {
 }
 
 type Store struct {
-	mu      sync.Mutex
-	Seq     int       `json:"seq"`
-	Streams []*Stream `json:"streams"`
-	Tasks   []*Task   `json:"tasks"`
-	Agents  []*Agent  `json:"agents"`
-	dir     string
+	mu       sync.Mutex
+	Version  int        `json:"version"`
+	Seq      int        `json:"seq"`
+	ReqSeq   int        `json:"reqSeq,omitempty"`
+	Repos    []*Repo    `json:"repos"`
+	Requests []*Request `json:"requests,omitempty"`
+	Streams  []*Stream  `json:"streams"`
+	Tasks    []*Task    `json:"tasks"`
+	Agents   []*Agent   `json:"agents"`
+	dir      string
 }
 
 func cosHome() string {
@@ -104,15 +119,19 @@ func dirExists(p string) bool {
 }
 
 func OpenStore() (*Store, error) {
-	s := &Store{dir: cosHome()}
+	s := &Store{dir: cosHome(), Version: storeVersion}
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return nil, err
 	}
 	b, err := os.ReadFile(filepath.Join(s.dir, "state.json"))
 	if err == nil {
+		s.Version = 0 // whatever the file says
 		if err := json.Unmarshal(b, s); err != nil {
 			return nil, fmt.Errorf("bad state.json: %w", err)
 		}
+		s.mu.Lock()
+		s.migrateLocked()
+		s.mu.Unlock()
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -195,7 +214,18 @@ func slug(s string) string {
 	return strings.Trim(slugRe.ReplaceAllString(strings.ToLower(s), "-"), "-")
 }
 
+// AddStream creates a stream working in one folder (or none: "").
 func (s *Store) AddStream(name, dir, goal string, prio int) (*Stream, error) {
+	var repos []string
+	if dir != "" {
+		repos = []string{dir}
+	}
+	return s.AddStreamRepos(name, repos, goal, prio, nil)
+}
+
+// AddStreamRepos creates a stream. repos are paths, ids or names; new
+// folders are registered as repos. A stream may have no repo (one-offs).
+func (s *Store) AddStreamRepos(name string, repos []string, goal string, prio int, links []Link) (*Stream, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := slug(name)
@@ -205,19 +235,29 @@ func (s *Store) AddStream(name, dir, goal string, prio int) (*Stream, error) {
 	if s.Stream(id) != nil {
 		return nil, fmt.Errorf("stream %q exists", id)
 	}
-	if dir == "" {
-		return nil, fmt.Errorf("stream needs a dir")
+	ids, err := s.resolveReposLocked(repos)
+	if err != nil {
+		return nil, err
 	}
 	if prio < 1 || prio > 3 {
 		prio = 2
 	}
-	st := &Stream{ID: id, Name: name, Goal: goal, Dir: dir, Priority: prio, Created: time.Now()}
+	st := &Stream{ID: id, Name: name, Goal: goal, Repos: ids, Links: links, Priority: prio, Created: time.Now()}
+	if len(ids) > 0 {
+		st.Dir = s.Repo(ids[0]).Path
+	}
 	s.Streams = append(s.Streams, st)
 	s.logLocked("stream.add", id, name)
 	return st, s.saveLocked()
 }
 
 func (s *Store) AddTask(stream, title, brief string) (*Task, error) {
+	return s.AddTaskFull(stream, title, brief, nil, "", nil)
+}
+
+// AddTaskFull adds a task. repos (paths, ids or names) default to the
+// stream's; request links it to the request it came from.
+func (s *Store) AddTaskFull(stream, title, brief string, repos []string, request string, links []Link) (*Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.Stream(stream) == nil {
@@ -226,10 +266,17 @@ func (s *Store) AddTask(stream, title, brief string) (*Task, error) {
 	if strings.TrimSpace(title) == "" {
 		return nil, fmt.Errorf("task title is empty")
 	}
+	if request != "" && s.Request(request) == nil {
+		return nil, fmt.Errorf("no request %q", request)
+	}
+	ids, err := s.resolveReposLocked(repos)
+	if err != nil {
+		return nil, err
+	}
 	s.Seq++
 	now := time.Now()
 	t := &Task{ID: fmt.Sprintf("t%d", s.Seq), Stream: stream, Title: title, Brief: brief,
-		Status: "todo", Created: now, Updated: now}
+		Status: "todo", Repos: ids, Request: request, Links: links, Created: now, Updated: now}
 	s.Tasks = append(s.Tasks, t)
 	s.logLocked("task.add", t.ID, title)
 	return t, s.saveLocked()
@@ -258,6 +305,23 @@ func (s *Store) SetTask(id, status, note string) (*Task, error) {
 	t.Updated = time.Now()
 	s.logLocked("task.set", id, strings.TrimSpace(status+" "+note))
 	return t, s.saveLocked()
+}
+
+// AddAgentRec registers a prepared agent and links it to its task.
+func (s *Store) AddAgentRec(a *Agent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a.Created = time.Now()
+	s.Agents = append(s.Agents, a)
+	if t := s.Task(a.Task); t != nil {
+		t.Agents = append(t.Agents, a.ID)
+		if t.Status == "todo" {
+			t.Status = "doing"
+		}
+		t.Updated = time.Now()
+	}
+	s.logLocked("agent.add", a.ID, a.Role+" on "+a.Task)
+	return s.saveLocked()
 }
 
 func (s *Store) AddAgent(role, task, dir string) (*Agent, error) {

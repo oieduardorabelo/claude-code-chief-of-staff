@@ -158,6 +158,10 @@ func (s *Store) Adopt(sessionID, task, dir string) (*Agent, error) {
 		return nil, fmt.Errorf("no task %q", task)
 	}
 	a := &Agent{ID: sessionID, Role: "worker", Task: t.ID, Dir: dir, Created: time.Now()}
+	if r, err := s.ensureRepoLocked(dir); err == nil {
+		// an adopted session works in place: it holds its folder
+		a.Repo, a.Locks = r.ID, []string{r.ID}
+	}
 	s.Agents = append(s.Agents, a)
 	t.Agents = append(t.Agents, a.ID)
 	if t.Status == "todo" {
@@ -281,23 +285,50 @@ func exportMarkdown(st *Store, evs []Event, days int) string {
 		if s.Goal != "" {
 			fmt.Fprintf(&b, "Goal: %s  \n", s.Goal)
 		}
-		fmt.Fprintf(&b, "Dir: `%s`\n\n", s.Dir)
+		var rn []string
+		for _, id := range s.Repos {
+			if r := st.Repo(id); r != nil {
+				rn = append(rn, "`"+r.Path+"`")
+			}
+		}
+		if len(rn) == 0 {
+			rn = []string{"none"}
+		}
+		fmt.Fprintf(&b, "Repos: %s  \n", strings.Join(rn, ", "))
+		if len(s.Links) > 0 {
+			fmt.Fprintf(&b, "Links: %s  \n", mdCell(linksText(s.Links)))
+		}
+		b.WriteString("\n")
 		ts := st.TasksOf(s.ID)
 		if len(ts) == 0 {
 			b.WriteString("_no tasks_\n\n")
 			continue
 		}
-		b.WriteString("| task | status | title | note | workers |\n|---|---|---|---|---|\n")
+		b.WriteString("| task | status | title | repos | links | note | workers |\n|---|---|---|---|---|---|---|\n")
 		for _, t := range ts {
 			var ws []string
 			for _, id := range t.Agents {
 				ws = append(ws, name(id))
 			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", t.ID, t.Status, mdCell(t.Title), mdCell(t.Note), strings.Join(ws, " "))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", t.ID, t.Status, mdCell(t.Title),
+				mdCell(repoNames(st.TaskRepos(t))), mdCell(linksText(t.Links)), mdCell(t.Note), strings.Join(ws, " "))
 		}
 		b.WriteString("\n")
 	}
 
+	if len(st.Requests) > 0 {
+		b.WriteString("## Requests\n\n| request | title | source | links | tasks |\n|---|---|---|---|---|\n")
+		for _, r := range st.Requests {
+			var ts []string
+			for _, t := range st.Tasks {
+				if t.Request == r.ID {
+					ts = append(ts, t.ID+" "+t.Status)
+				}
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.ID, mdCell(r.Title), r.Source, mdCell(linksText(r.Links)), strings.Join(ts, ", "))
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("# Journal\n")
 	cut := time.Time{}
 	if days > 0 {

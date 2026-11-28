@@ -15,10 +15,15 @@ const usage = `cccos — Claude Code Chief of Staff
   cccos [-no-chief] [-no-mouse]         open the cockpit, with the chief on the right
                                         (-no-mouse: plain text selection, no wheel)
   cccos board                           print the board
-  cccos stream add <name> [-dir D] [-goal G] [-p 1|2|3]
-  cccos task add <stream> <title> [-brief B]
+  cccos request add <title> [-text T] [-source S] [-link REF]
+                                        record incoming work (an ask, a ticket)
+  cccos stream add <name> [-repo DIR]... [-goal G] [-p 1|2|3]
+                                        a goal; may span repos (-none: no repo)
+  cccos task add <stream> <title> [-brief B] [-repo R]... [-request r1]
   cccos task set <task> <status> [-note N]
                                         status: todo|doing|blocked|done|dropped
+  cccos link <task|stream|request> <ref> [label]
+                                        attach a ticket key or URL
   cccos worker start <task>             start a worker in the running cockpit
   cccos msg <to> <text> [-from F]       message an agent (chief, w-1a2b, user)
   cccos adopt <session id> [task]       make a past session a worker (no task = new)
@@ -66,6 +71,10 @@ func main() {
 		err = cmdAdopt(os.Args[2:])
 	case "rename":
 		err = cmdRename(os.Args[2:])
+	case "request":
+		err = cmdRequest(os.Args[2:])
+	case "link":
+		err = cmdLink(os.Args[2:])
 	case "sessions", "list", "-list":
 		err = cmdSessions()
 	case "help", "-h", "--help":
@@ -132,15 +141,40 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	return pos, nil
 }
 
+// multi is a repeatable string flag.
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+// absRefs turns folder-looking refs into absolute paths; ids stay as they are.
+func absRefs(refs []string) ([]string, error) {
+	var out []string
+	for _, r := range refs {
+		if strings.HasPrefix(r, "/") || strings.HasPrefix(r, "~") || strings.HasPrefix(r, ".") {
+			d, err := absDir(r)
+			if err != nil {
+				return nil, err
+			}
+			r = d
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 func cmdStream(args []string) error {
 	if len(args) == 0 || args[0] != "add" {
-		return fmt.Errorf("usage: cccos stream add <name> [-dir D] [-goal G] [-p 1|2|3]")
+		return fmt.Errorf("usage: cccos stream add <name> [-repo DIR]... [-goal G] [-p 1|2|3] [-link REF]... [-none]")
 	}
 	fs := flag.NewFlagSet("stream add", flag.ContinueOnError)
-	cwd, _ := os.Getwd()
-	dir := fs.String("dir", cwd, "project dir for the stream's workers")
+	var repos, links multi
+	fs.Var(&repos, "repo", "repo folder or id (repeatable); default: current folder")
+	dir := fs.String("dir", "", "same as -repo (older name)")
+	none := fs.Bool("none", false, "no repo (e.g. a stream for one-off asks)")
 	goal := fs.String("goal", "", "what this stream should achieve")
 	prio := fs.Int("p", 2, "priority 1 (high) .. 3 (low)")
+	fs.Var(&links, "link", "ticket key or URL (repeatable)")
 	pos, err := parse(fs, args[1:])
 	if err != nil {
 		return err
@@ -148,15 +182,62 @@ func cmdStream(args []string) error {
 	if len(pos) == 0 {
 		return fmt.Errorf("stream name required")
 	}
-	d, err := absDir(*dir)
+	if *dir != "" {
+		repos = append(multi{*dir}, repos...)
+	}
+	if len(repos) == 0 && !*none {
+		cwd, _ := os.Getwd()
+		repos = multi{cwd}
+	}
+	rs, err := absRefs(repos)
 	if err != nil {
 		return err
 	}
 	var st Stream
-	if err := call("stream.add", map[string]any{"name": strings.Join(pos, " "), "dir": d, "goal": *goal, "priority": *prio}, &st); err != nil {
+	if err := call("stream.add", map[string]any{"name": strings.Join(pos, " "), "repos": rs, "goal": *goal, "priority": *prio, "links": []string(links)}, &st); err != nil {
 		return err
 	}
-	fmt.Printf("stream %s created (%s)\n", st.ID, st.Dir)
+	where := "no repo"
+	if len(st.Repos) > 0 {
+		where = "repos: " + strings.Join(st.Repos, ", ")
+	}
+	fmt.Printf("stream %s created (%s)\n", st.ID, where)
+	return nil
+}
+
+func cmdRequest(args []string) error {
+	if len(args) == 0 || args[0] != "add" {
+		return fmt.Errorf("usage: cccos request add <title> [-text T] [-source S] [-link REF]...")
+	}
+	fs := flag.NewFlagSet("request add", flag.ContinueOnError)
+	text := fs.String("text", "", "the ask in full")
+	source := fs.String("source", "user", "where it came from")
+	var links multi
+	fs.Var(&links, "link", "ticket key or URL (repeatable)")
+	pos, err := parse(fs, args[1:])
+	if err != nil {
+		return err
+	}
+	if len(pos) == 0 {
+		return fmt.Errorf("request title required")
+	}
+	var r Request
+	if err := call("request.add", map[string]any{"title": strings.Join(pos, " "), "text": *text, "source": *source, "links": []string(links)}, &r); err != nil {
+		return err
+	}
+	fmt.Printf("request %s recorded\n", r.ID)
+	return nil
+}
+
+func cmdLink(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: cccos link <task|stream|request> <ticket key or URL> [label]")
+	}
+	var target string
+	if err := call("link", map[string]string{"target": args[0], "ref": args[1], "label": strings.Join(args[2:], " ")}, &target); err != nil {
+		return err
+	}
+	fmt.Printf("linked %s to %s\n", args[1], target)
 	return nil
 }
 
@@ -168,15 +249,24 @@ func cmdTask(args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("task add", flag.ContinueOnError)
 		brief := fs.String("brief", "", "what the worker should do, in detail")
+		request := fs.String("request", "", "request id this task comes from")
+		var repos, links multi
+		fs.Var(&repos, "repo", "repo folder or id this task touches (repeatable); default: the stream's")
+		fs.Var(&links, "link", "ticket key or URL (repeatable)")
 		pos, err := parse(fs, args[1:])
 		if err != nil {
 			return err
 		}
 		if len(pos) < 2 {
-			return fmt.Errorf("usage: cccos task add <stream> <title> [-brief B]")
+			return fmt.Errorf("usage: cccos task add <stream> <title> [-brief B] [-repo R]... [-request r1] [-link REF]...")
+		}
+		rs, err := absRefs(repos)
+		if err != nil {
+			return err
 		}
 		var t Task
-		if err := call("task.add", map[string]any{"stream": pos[0], "title": strings.Join(pos[1:], " "), "brief": *brief}, &t); err != nil {
+		if err := call("task.add", map[string]any{"stream": pos[0], "title": strings.Join(pos[1:], " "), "brief": *brief,
+			"repos": rs, "request": *request, "links": []string(links)}, &t); err != nil {
 			return err
 		}
 		fmt.Printf("task %s added to %s\n", t.ID, t.Stream)
@@ -209,11 +299,15 @@ func cmdWorker(args []string) error {
 	if len(args) < 2 || args[0] != "start" {
 		return fmt.Errorf("usage: cccos worker start <task>")
 	}
-	var a Agent
-	if err := call("worker.start", map[string]any{"task": args[1]}, &a); err != nil {
+	var r startResult
+	if err := call("worker.start", map[string]any{"task": args[1]}, &r); err != nil {
 		return err
 	}
-	fmt.Printf("worker %s started on %s (session %s)\n", a.Label(), a.Task, a.ID)
+	if r.Queued != "" {
+		fmt.Printf("queued: waiting for %s (used in place by another worker); it starts by itself\n", r.Queued)
+		return nil
+	}
+	fmt.Printf("worker %s started on %s (session %s)\n", r.Name, r.Task, r.ID)
 	return nil
 }
 
@@ -235,6 +329,17 @@ func boardText(v boardView) string {
 	for _, a := range v.Agents {
 		agents[a.ID] = a
 	}
+	repoName := map[string]string{}
+	for _, r := range v.Repos {
+		repoName[r.ID] = r.Name
+	}
+	names := func(ids []string) string {
+		var n []string
+		for _, id := range ids {
+			n = append(n, repoName[id])
+		}
+		return strings.Join(n, ", ")
+	}
 	for _, a := range v.Agents {
 		if a.Role == "chief" {
 			fmt.Fprintf(&b, "chief  %s\n", runState(a))
@@ -249,21 +354,84 @@ func boardText(v boardView) string {
 		if slug(st.Name) != st.ID {
 			name += " (" + st.Name + ")"
 		}
-		fmt.Fprintf(&b, "%s P%d%s  [%s]\n", name, st.Priority, goal, st.Dir)
+		where := "no repo"
+		if len(st.Repos) > 0 {
+			where = "repos: " + names(st.Repos)
+		}
+		fmt.Fprintf(&b, "%s P%d%s  [%s]", name, st.Priority, goal, where)
+		if len(st.Links) > 0 {
+			fmt.Fprintf(&b, "  links: %s", linksText(st.Links))
+		}
+		b.WriteString("\n")
 		for _, t := range v.Tasks {
 			if t.Stream != st.ID {
 				continue
+			}
+			var extra []string
+			if len(t.Repos) > 0 {
+				extra = append(extra, "repos: "+names(t.Repos))
+			}
+			if t.Request != "" {
+				extra = append(extra, "from "+t.Request)
+			}
+			if len(t.Links) > 0 {
+				extra = append(extra, "links: "+linksText(t.Links))
+			}
+			if r := v.Waiting[t.ID]; r != "" {
+				extra = append(extra, "waiting for "+r)
+			}
+			ex := ""
+			if len(extra) > 0 {
+				ex = "  [" + strings.Join(extra, "; ") + "]"
 			}
 			note := ""
 			if t.Note != "" {
 				note = "  · " + t.Note
 			}
-			fmt.Fprintf(&b, "  %-4s %-8s %s%s\n", t.ID, t.Status, t.Title, note)
+			fmt.Fprintf(&b, "  %-4s %-8s %s%s%s\n", t.ID, t.Status, t.Title, ex, note)
 			for _, id := range t.Agents {
 				if a := agents[id]; a != nil {
-					fmt.Fprintf(&b, "         %s %s\n", a.Name, runState(a))
+					where := "in place"
+					if a.Branch != "" {
+						where = "branch " + a.Branch
+					} else if a.Repo == "" {
+						where = "scratch"
+					}
+					fmt.Fprintf(&b, "         %s %s (%s)\n", a.Name, runState(a), where)
 				}
 			}
+		}
+	}
+	// repos with more than one running worker: their branches will need merging
+	active := map[string][]string{}
+	open := map[string]bool{}
+	for _, t := range v.Tasks {
+		open[t.ID] = t.Status != "done" && t.Status != "dropped"
+	}
+	for _, a := range v.Agents {
+		if a.Running && a.Repo != "" && open[a.Task] {
+			active[a.Repo] = append(active[a.Repo], a.Name)
+		}
+	}
+	for _, r := range v.Repos {
+		if ws := active[r.ID]; len(ws) > 1 {
+			fmt.Fprintf(&b, "! %s has %d active workers: %s\n", r.Name, len(ws), strings.Join(ws, ", "))
+		}
+	}
+	if len(v.Requests) > 0 {
+		b.WriteString("requests:\n")
+		for _, r := range v.Requests {
+			var tasks []string
+			for _, t := range v.Tasks {
+				if t.Request == r.ID {
+					tasks = append(tasks, t.ID+" "+t.Status)
+				}
+			}
+			links := ""
+			if len(r.Links) > 0 {
+				links = "  links: " + linksText(r.Links)
+			}
+			fmt.Fprintf(&b, "  %-4s %s  -> %s%s\n", r.ID, r.Title, strings.Join(tasks, ", "), links)
 		}
 	}
 	return b.String()

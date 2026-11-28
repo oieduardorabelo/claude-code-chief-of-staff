@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -30,6 +31,10 @@ func obj(props map[string]any, required ...string) map[string]any {
 
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
+func strList(desc string) map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
+}
+
 var workerTools = []mcpTool{
 	{"report", "Report progress on your task to cccos. Updates the board and tells the chief. " +
 		"Use status=progress for milestones, blocked when you need something you cannot get yourself, done when the task is finished.",
@@ -44,19 +49,32 @@ var workerTools = []mcpTool{
 		"It is typed into their conversation when they are idle.",
 		obj(map[string]any{"to": str(`"chief", "user", or an agent name like w-1a2b`), "text": str("The message.")}, "to", "text")},
 	{"board", "Show the whole cccos board: streams, tasks, statuses and agents.", obj(map[string]any{})},
+	{"link", "Attach a link to your task: a ticket key, a PR or issue URL. Use it when you create a PR or ticket for your task.",
+		obj(map[string]any{"ref": str("Ticket key or URL."), "label": str("Optional label, e.g. 'PR'.")}, "ref")},
 }
 
 var chiefTools = []mcpTool{
 	{"board", "The whole board: streams, tasks with status and notes, workers with live state " +
 		"(working, idle, needs = waiting on a permission prompt only the user can answer, stopped).", obj(map[string]any{})},
-	{"stream_create", "Create a stream: an area of work with a goal, in one project dir.",
-		obj(map[string]any{"name": str("Short name, e.g. 'web app CI'."), "dir": str("Absolute project dir (~ allowed)."),
+	{"request_create", "Record a piece of incoming work (an ask from the user, a ticket, a message) before turning it into tasks. " +
+		"One request can become tasks in several streams; pass its id to task_create so the work stays traceable.",
+		obj(map[string]any{"title": str("Short title of the ask."), "text": str("The ask in full, as received."),
+			"source": str(`Where it came from: "user", "jira", "slack", ...`), "links": strList("Ticket keys or URLs, if any.")}, "title")},
+	{"stream_create", "Create a stream: a goal or initiative. It can span several repos, and a repo can host several streams. " +
+		"One-off asks go in a stream without repos (e.g. 'one-offs').",
+		obj(map[string]any{"name": str("Short name, e.g. 'auth v2'."), "repos": strList("Repo folders (absolute, ~ allowed) or known repo ids/names. Empty for one-offs."),
 			"goal":     str("What done looks like for the stream."),
-			"priority": map[string]any{"type": "integer", "enum": []int{1, 2, 3}, "description": "1 high .. 3 low"}},
-			"name", "dir")},
+			"priority": map[string]any{"type": "integer", "enum": []int{1, 2, 3}, "description": "1 high .. 3 low"},
+			"links":    strList("Ticket/epic keys or URLs, if any.")},
+			"name")},
 	{"task_create", "Add a task to a stream. The brief is all a worker gets: goal, context, constraints, how to verify.",
 		obj(map[string]any{"stream": str("Stream id from board()."), "title": str("Short imperative title."),
-			"brief": str("Self-contained instructions for the worker.")}, "stream", "title", "brief")},
+			"brief":   str("Self-contained instructions for the worker."),
+			"repos":   strList("Repos this task touches, if not the stream's (folders or repo ids). A worker gets all of them."),
+			"request": str("Request id (from request_create) this task comes from."),
+			"links":   strList("Ticket keys or URLs for this task.")}, "stream", "title", "brief")},
+	{"link", "Attach a link (ticket key, issue/PR URL, thread) to a task, stream or request, e.g. after a ticket is created.",
+		obj(map[string]any{"target": str("Task, stream or request id."), "ref": str("Ticket key or URL."), "label": str("Optional label.")}, "target", "ref")},
 	{"task_update", "Change a task's status and/or note.",
 		obj(map[string]any{"task": str("Task id, e.g. t3."),
 			"status": map[string]any{"type": "string", "enum": taskStatuses}, "note": str("Short note.")}, "task")},
@@ -144,9 +162,16 @@ func mcpHandle(agent, role, method string, params json.RawMessage) (any, error) 
 		}
 		args := map[string]string{}
 		for k, v := range p.Arguments {
-			if s, ok := v.(string); ok {
-				args[k] = s
-			} else {
+			switch x := v.(type) {
+			case string:
+				args[k] = x
+			case []any: // lists travel as one item per line
+				var items []string
+				for _, it := range x {
+					items = append(items, fmt.Sprint(it))
+				}
+				args[k] = strings.Join(items, "\n")
+			default:
 				args[k] = fmt.Sprint(v)
 			}
 		}
@@ -186,6 +211,12 @@ func mcpCall(agent, tool string, a map[string]string) (string, error) {
 		var out string
 		err := callSocket("agent.message", map[string]string{"from": agent, "to": a["to"], "text": a["text"]}, &out, t)
 		return out, err
+	case "link":
+		var target string
+		if err := callSocket("link", map[string]string{"agent": agent, "ref": a["ref"], "label": a["label"]}, &target, t); err != nil {
+			return "", err
+		}
+		return "linked " + a["ref"] + " to " + target, nil
 	}
 	return "", fmt.Errorf("unknown tool %s", tool)
 }
@@ -196,23 +227,36 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 	switch tool {
 	case "board":
 		return mcpCall(agent, "board", a)
+	case "request_create":
+		var r Request
+		if err := callSocket("request.add", map[string]any{"title": a["title"], "text": a["text"], "source": a["source"], "links": splitList(a["links"])}, &r, t); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("request %s recorded", r.ID), nil
 	case "stream_create":
-		dir, err := absDir(a["dir"])
-		if err != nil {
-			return "", err
-		}
 		prio, _ := strconv.Atoi(a["priority"])
+		repos := splitList(a["repos"])
+		if a["dir"] != "" { // older callers
+			repos = append([]string{a["dir"]}, repos...)
+		}
 		var st Stream
-		if err := callSocket("stream.add", map[string]any{"name": a["name"], "dir": dir, "goal": a["goal"], "priority": prio}, &st, t); err != nil {
+		if err := callSocket("stream.add", map[string]any{"name": a["name"], "repos": repos, "goal": a["goal"], "priority": prio, "links": splitList(a["links"])}, &st, t); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("stream %s created (P%d, %s)", st.ID, st.Priority, st.Dir), nil
+		return fmt.Sprintf("stream %s created (P%d, repos: %s)", st.ID, st.Priority, strings.Join(st.Repos, ", ")), nil
 	case "task_create":
 		var tk Task
-		if err := callSocket("task.add", map[string]any{"stream": a["stream"], "title": a["title"], "brief": a["brief"]}, &tk, t); err != nil {
+		if err := callSocket("task.add", map[string]any{"stream": a["stream"], "title": a["title"], "brief": a["brief"],
+			"repos": splitList(a["repos"]), "request": a["request"], "links": splitList(a["links"])}, &tk, t); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("task %s added to %s", tk.ID, tk.Stream), nil
+	case "link":
+		var target string
+		if err := callSocket("link", map[string]string{"target": a["target"], "ref": a["ref"], "label": a["label"]}, &target, t); err != nil {
+			return "", err
+		}
+		return "linked " + a["ref"] + " to " + target, nil
 	case "task_update":
 		var tk Task
 		if err := callSocket("task.set", map[string]any{"id": a["task"], "status": a["status"], "note": a["note"]}, &tk, t); err != nil {
@@ -220,11 +264,18 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 		}
 		return fmt.Sprintf("task %s is %s", tk.ID, tk.Status), nil
 	case "worker_start":
-		var ag Agent
-		if err := callSocket("worker.start", map[string]any{"task": a["task"]}, &ag, t); err != nil {
+		var r startResult
+		if err := callSocket("worker.start", map[string]any{"task": a["task"]}, &r, t); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("worker %s started on %s", ag.Label(), ag.Task), nil
+		if r.Queued != "" {
+			return fmt.Sprintf("queued: %s is used in place by another worker; this worker starts by itself when it is free", r.Queued), nil
+		}
+		where := "in place"
+		if r.Branch != "" {
+			where = "worktree, branch " + r.Branch
+		}
+		return fmt.Sprintf("worker %s started on %s (%s)", r.Name, r.Task, where), nil
 	case "worker_send":
 		err := callSocket("agent.message", map[string]string{"from": agent, "to": a["worker"], "text": a["text"]}, &out, t)
 		return out, err

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,8 +19,9 @@ import (
 const boardDetailH = 6
 
 type brow struct {
-	kind string // stream, task, agent
+	kind string // chief, stream, repo, task, agent
 	st   *Stream
+	rp   *Repo
 	t    *Task
 	a    *Agent
 }
@@ -32,6 +34,8 @@ func (r brow) id() string {
 		return "t:" + r.t.ID
 	case "chief":
 		return "chief"
+	case "repo":
+		return "r:" + r.rp.ID
 	default:
 		return "a:" + r.a.ID
 	}
@@ -44,6 +48,9 @@ func (m *model) rows() []brow {
 	var out []brow
 	if c := m.chief(); c != nil {
 		out = append(out, brow{kind: "chief", a: c})
+	}
+	if m.byRepo {
+		return append(out, m.repoRows()...)
 	}
 	for _, st := range streams {
 		out = append(out, brow{kind: "stream", st: st})
@@ -157,16 +164,49 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 			m.store.SetCollapsed(r.st.ID, false)
 		}
 
+	case "v":
+		m.byRepo = !m.byRepo
+		m.bcur, m.boff = 0, 0
+		if m.byRepo {
+			m.status = "grouped by repo · v for streams"
+		} else {
+			m.status = "grouped by stream · v for repos"
+		}
+
+	case "L":
+		target := ""
+		switch {
+		case ok && r.t != nil:
+			target = r.t.ID
+		case ok && r.st != nil:
+			target = r.st.ID
+		}
+		if target == "" {
+			m.status = "select a task or stream to link"
+			break
+		}
+		return m.startAsk("link to "+target, []askField{{"ticket key or URL", ""}, {"label (optional)", ""}},
+			func(m *model, v []string) error {
+				_, err := m.store.LinkTo(target, v[0], v[1])
+				return err
+			})
+
 	case "n":
 		return m.startAsk("new stream", []askField{
-			{"name", ""}, {"dir", m.here}, {"goal", ""}, {"priority 1-3", "2"},
+			{"name", ""}, {"repos (folders or repo names, comma separated; empty = none)", m.here}, {"goal", ""}, {"priority 1-3", "2"},
 		}, func(m *model, v []string) error {
-			dir, err := absDir(v[1])
-			if err != nil {
-				return err
+			repos := splitList(v[1])
+			for i, r := range repos {
+				if strings.HasPrefix(r, "/") || strings.HasPrefix(r, "~") || strings.HasPrefix(r, ".") {
+					d, err := absDir(r)
+					if err != nil {
+						return err
+					}
+					repos[i] = d
+				}
 			}
 			prio, _ := strconv.Atoi(v[3])
-			st, err := m.store.AddStream(v[0], dir, v[2], prio)
+			st, err := m.store.AddStreamRepos(v[0], repos, v[2], prio, nil)
 			if err != nil {
 				return err
 			}
@@ -200,7 +240,7 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 		}
 		a, err := m.startWorker(r.t.ID, true)
 		if err != nil {
-			m.status = "start failed: " + err.Error()
+			m.status = startErr(err)
 			break
 		}
 		m.moveTo("a:" + a.ID)
@@ -216,7 +256,7 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 			if a := m.latestAgent(r.t); a != nil {
 				m.openOrResume(a)
 			} else if a, err := m.startWorker(r.t.ID, true); err != nil {
-				m.status = "start failed: " + err.Error()
+				m.status = startErr(err)
 			} else {
 				m.moveTo("a:" + a.ID)
 			}
@@ -402,7 +442,7 @@ func (m model) boardView() string {
 	b.WriteString(sBorder.Render(strings.Repeat("─", w)) + "\n")
 	b.WriteString(m.boardDetail(w))
 	help := [][2]string{{"↑↓", "move"}, {"enter", "open"}, {"c", "chief"}, {"n", "stream"}, {"a", "task"},
-		{"w", "worker"}, {"m", "message"}, {"r", "rename"}, {"space", "status"}}
+		{"w", "worker"}, {"m", "message"}, {"r", "rename"}, {"L", "link"}, {"v", "by repo"}, {"space", "status"}}
 	if m.active != nil {
 		help = append(help, [2]string{"tab", "to pane"}, [2]string{"\\", "hide/show pane"})
 	}
@@ -433,12 +473,33 @@ func (m model) boardRow(r brow, sel bool, w int) string {
 			}
 		}
 		left = sDim.Render(arrow) + " " + sBold.Render(r.st.Name) + " " + prioStyle(r.st.Priority)
-		right = sDim.Render(fmt.Sprintf("%d/%d  %s", done, len(ts), m.tildify(r.st.Dir)))
+		right = sDim.Render(fmt.Sprintf("%d/%d  %s", done, len(ts), m.streamWhere(r.st)))
+	case "repo":
+		left = sDim.Render("▣") + " " + sBold.Render(r.rp.Name)
+		switch n := len(m.activeIn(r.rp.ID)); {
+		case n > 1:
+			right = sBusy.Render(fmt.Sprintf("⚠ %d active", n)) + sDim.Render("  "+m.tildify(r.rp.Path))
+		case n == 1:
+			right = sDim.Render("1 active  " + m.tildify(r.rp.Path))
+		default:
+			right = sDim.Render(m.tildify(r.rp.Path))
+		}
 	case "task":
 		left = "  " + taskIcon(r.t.Status) + " " + sDim.Render(r.t.ID) + " " + r.t.Title
+		if m.byRepo && r.st != nil {
+			left += sDim.Render("  · " + r.st.Name)
+		} else if tags := m.taskRepoTags(r.t, r.st); tags != "" {
+			left += sDim.Render("  [" + tags + "]")
+		}
 		right = sDim.Render(r.t.Status)
+		if w := m.waitingFor(r.t.ID); w != "" {
+			right = sBusy.Render("⏳ waiting for " + w)
+		}
 	case "agent":
 		left = "      " + sWorker.Render("⚙ "+r.a.Label())
+		if r.a.Branch != "" {
+			left += sDim.Render(" ⎇")
+		}
 		right = m.agentState(r.a) + sDim.Render(" "+ago(r.a.Created))
 	}
 	rw := runewidth.StringWidth(stripANSI(right))
@@ -472,26 +533,56 @@ func (m model) boardDetail(w int) string {
 			row("talk", "c or enter: open the chief · type to it like any session")
 			row("session", r.a.ID+"  "+stripANSI(m.agentState(r.a)))
 		case "stream":
-			row("stream", r.st.Name+"  ("+r.st.ID+")")
+			row("stream", fmt.Sprintf("%s  (%s)  P%d", r.st.Name, r.st.ID, r.st.Priority))
 			row("goal", r.st.Goal)
-			row("dir", m.tildify(r.st.Dir))
-			row("priority", fmt.Sprintf("P%d", r.st.Priority))
+			row("repos", m.streamWhere(r.st))
+			if len(r.st.Links) > 0 {
+				row("links", linksText(r.st.Links))
+			}
+		case "repo":
+			row("repo", r.rp.Name+"  "+m.tildify(r.rp.Path))
+			git := "not a git repo: one worker at a time, others wait"
+			switch {
+			case r.rp.Git() && explicitlyTrusted(r.rp.Root):
+				git = "git: each worker gets its own worktree"
+			case r.rp.Git():
+				git = "git, not trusted by Claude yet: one worker at a time until you trust it"
+			}
+			row("workers", git)
+			if r.rp.Remote != "" {
+				row("remote", r.rp.Remote)
+			}
+			var names []string
+			for _, a := range m.activeIn(r.rp.ID) {
+				names = append(names, a.Label())
+			}
+			row("active", strings.Join(names, ", "))
 		case "task", "agent":
 			row("task", r.t.ID+" · "+r.t.Title)
-			row("status", r.t.Status+"  updated "+agoText(r.t.Updated))
-			for i, l := range wrap(r.t.Brief, vw, 2) {
-				label := ""
-				if i == 0 {
-					label = "brief"
+			where := []string{r.t.Status + ", updated " + agoText(r.t.Updated)}
+			if rs := m.store.TaskRepos(r.t); len(rs) > 0 {
+				where = append(where, "repos: "+repoNames(rs))
+			}
+			if rq := m.store.Request(r.t.Request); rq != nil {
+				where = append(where, "from "+rq.ID+" "+rq.Title)
+			}
+			row("status", strings.Join(where, " · "))
+			if len(r.t.Links) > 0 {
+				row("links", linksText(r.t.Links))
+			}
+			if r.kind == "agent" {
+				at := "in place: " + m.tildify(r.a.Dir)
+				if r.a.Branch != "" {
+					at = "worktree, branch " + r.a.Branch
+				} else if r.a.Repo == "" {
+					at = "scratch folder"
 				}
-				lines = append(lines, sLabel.Render(label)+" "+l)
+				row("agent", r.a.Label()+"  "+stripANSI(m.agentState(r.a))+"  "+at)
 			}
 			if r.t.Note != "" {
 				row("note", r.t.Note)
 			}
-			if r.kind == "agent" {
-				row("agent", r.a.Label()+"  "+r.a.ID+"  "+stripANSI(m.agentState(r.a)))
-			}
+			row("brief", r.t.Brief)
 		}
 	}
 	for len(lines) < boardDetailH {
@@ -505,4 +596,107 @@ func agoText(t time.Time) string {
 		return a + " ago"
 	}
 	return "just now"
+}
+
+// repoRows groups the board by repo: repo > tasks touching it (from any
+// stream) > agents. Tasks without a repo come last.
+func (m *model) repoRows() []brow {
+	var out []brow
+	repos := append([]*Repo(nil), m.store.Repos...)
+	sort.SliceStable(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
+	add := func(t *Task) {
+		st := m.store.Stream(t.Stream)
+		out = append(out, brow{kind: "task", st: st, t: t})
+		for _, id := range t.Agents {
+			if a := m.store.Agent(id); a != nil {
+				out = append(out, brow{kind: "agent", st: st, t: t, a: a})
+			}
+		}
+	}
+	for _, rp := range repos {
+		var ts []*Task
+		for _, t := range m.store.Tasks {
+			for _, r := range m.store.TaskRepos(t) {
+				if r.ID == rp.ID {
+					ts = append(ts, t)
+					break
+				}
+			}
+		}
+		if len(ts) == 0 {
+			continue
+		}
+		out = append(out, brow{kind: "repo", rp: rp})
+		for _, t := range ts {
+			add(t)
+		}
+	}
+	var loose []*Task
+	for _, t := range m.store.Tasks {
+		if len(m.store.TaskRepos(t)) == 0 {
+			loose = append(loose, t)
+		}
+	}
+	if len(loose) > 0 {
+		out = append(out, brow{kind: "repo", rp: &Repo{ID: "-", Name: "(no repo)"}})
+		for _, t := range loose {
+			add(t)
+		}
+	}
+	return out
+}
+
+// activeIn lists running agents working in a repo (main or extra).
+func (m *model) activeIn(repoID string) []*Agent {
+	var out []*Agent
+	for _, a := range m.store.Agents {
+		if _, ok := m.panes[a.ID]; !ok || a.Role != "worker" {
+			continue
+		}
+		if t := m.store.Task(a.Task); t != nil && t.Status != "done" && t.Status != "dropped" {
+			for _, r := range m.store.TaskRepos(t) {
+				if r.ID == repoID {
+					out = append(out, a)
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// streamWhere says where a stream works, for its row.
+func (m model) streamWhere(st *Stream) string {
+	switch len(st.Repos) {
+	case 0:
+		return "no repo"
+	case 1:
+		if r := m.store.Repo(st.Repos[0]); r != nil {
+			return m.tildify(r.Path)
+		}
+	}
+	var n []string
+	for _, id := range st.Repos {
+		if r := m.store.Repo(id); r != nil {
+			n = append(n, r.Name)
+		}
+	}
+	return "repos: " + strings.Join(n, ", ")
+}
+
+// taskRepoTags names a task's repos when they differ from its stream's
+// single repo, so multi-repo work stands out.
+func (m model) taskRepoTags(t *Task, st *Stream) string {
+	if len(t.Repos) == 0 && (st == nil || len(st.Repos) <= 1) {
+		return ""
+	}
+	return repoNames(m.store.TaskRepos(t))
+}
+
+func startErr(err error) string {
+	var q errQueued
+	if errors.As(err, &q) {
+		return "queued: " + q.repo + " is busy; the worker starts by itself when it's free"
+	}
+	return "start failed: " + err.Error()
 }

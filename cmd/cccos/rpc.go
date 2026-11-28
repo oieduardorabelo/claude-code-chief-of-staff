@@ -45,22 +45,49 @@ var handlers = map[string]handler{
 	"stream.add": func(c *rpcCtx, p json.RawMessage) (any, error) {
 		var a struct {
 			Name, Dir, Goal string
+			Repos, Links    []string
 			Priority        int
 		}
 		if err := json.Unmarshal(p, &a); err != nil {
 			return nil, err
 		}
-		if a.Dir == "" {
-			return nil, fmt.Errorf("dir is required")
+		repos := a.Repos
+		if a.Dir != "" {
+			repos = append([]string{a.Dir}, repos...)
 		}
-		return c.store.AddStream(a.Name, a.Dir, a.Goal, a.Priority)
+		return c.store.AddStreamRepos(a.Name, repos, a.Goal, a.Priority, toLinks(a.Links))
 	},
 	"task.add": func(c *rpcCtx, p json.RawMessage) (any, error) {
-		var a struct{ Stream, Title, Brief string }
+		var a struct {
+			Stream, Title, Brief, Request string
+			Repos, Links                  []string
+		}
 		if err := json.Unmarshal(p, &a); err != nil {
 			return nil, err
 		}
-		return c.store.AddTask(a.Stream, a.Title, a.Brief)
+		return c.store.AddTaskFull(a.Stream, a.Title, a.Brief, a.Repos, a.Request, toLinks(a.Links))
+	},
+	"request.add": func(c *rpcCtx, p json.RawMessage) (any, error) {
+		var a struct {
+			Title, Text, Source string
+			Links               []string
+		}
+		if err := json.Unmarshal(p, &a); err != nil {
+			return nil, err
+		}
+		return c.store.AddRequest(a.Title, a.Text, a.Source, toLinks(a.Links))
+	},
+	"link": func(c *rpcCtx, p json.RawMessage) (any, error) {
+		var a struct{ Target, Ref, Label, Agent string }
+		if err := json.Unmarshal(p, &a); err != nil {
+			return nil, err
+		}
+		if a.Target == "" && a.Agent != "" { // a worker linking its own task
+			if ag := c.store.Agent(a.Agent); ag != nil {
+				a.Target = ag.Task
+			}
+		}
+		return c.store.LinkTo(a.Target, a.Ref, a.Label)
 	},
 	"task.set": func(c *rpcCtx, p json.RawMessage) (any, error) {
 		var a struct{ ID, Status, Note string }
@@ -84,8 +111,23 @@ var handlers = map[string]handler{
 		if c.m == nil {
 			return nil, errNeedTUI
 		}
-		return c.m.startWorker(a.Task, false)
+		ag, err := c.m.startWorker(a.Task, false)
+		var q errQueued
+		if errors.As(err, &q) {
+			return startResult{Queued: q.repo}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return startResult{Agent: ag, Name: ag.Label()}, nil
 	},
+}
+
+// startResult is a started worker, or the folder it is queued for.
+type startResult struct {
+	*Agent
+	Name   string `json:"name,omitempty"`
+	Queued string `json:"queued,omitempty"`
 }
 
 type boardAgent struct {
@@ -96,13 +138,22 @@ type boardAgent struct {
 }
 
 type boardView struct {
-	Streams []*Stream     `json:"streams"`
-	Tasks   []*Task       `json:"tasks"`
-	Agents  []*boardAgent `json:"agents"`
+	Repos    []*Repo           `json:"repos"`
+	Requests []*Request        `json:"requests,omitempty"`
+	Streams  []*Stream         `json:"streams"`
+	Tasks    []*Task           `json:"tasks"`
+	Agents   []*boardAgent     `json:"agents"`
+	Waiting  map[string]string `json:"waiting,omitempty"` // task id -> repo it waits for
 }
 
 func (c *rpcCtx) board() boardView {
-	v := boardView{Streams: c.store.Streams, Tasks: c.store.Tasks}
+	v := boardView{Repos: c.store.Repos, Requests: c.store.Requests, Streams: c.store.Streams, Tasks: c.store.Tasks,
+		Waiting: map[string]string{}}
+	if c.m != nil {
+		for _, w := range c.m.waiting {
+			v.Waiting[w.task] = w.repo
+		}
+	}
 	for _, a := range c.store.Agents {
 		ba := &boardAgent{Agent: a, Name: a.Label()}
 		if c.m != nil {

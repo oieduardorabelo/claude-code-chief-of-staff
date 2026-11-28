@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -107,6 +108,8 @@ type model struct {
 	queue      map[string][]*message // undelivered messages per recipient session
 	mail       []*message            // messages to the user
 
+	waiting   []*waitItem      // workers queued for a busy folder
+	byRepo    bool             // board grouped by repo instead of stream
 	panes     map[string]*pane // claude sessions running inside cccos, by session id
 	active    *pane            // pane shown on the right
 	focusPane bool             // keys go to the active pane
@@ -183,6 +186,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.status = "ended: " + p.s.DisplayTitle()
 		}
+		m.startWaiting() // its folder may be free now
 		return m, nil
 
 	case rpcMsg:
@@ -198,6 +202,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		m.deliver()
+		m.startWaiting()
+		m.spotTrustDialogs()
 		if m.tab == viewLog {
 			m.events = readEvents(2000)
 		}
@@ -422,21 +428,99 @@ func (m *model) startWorker(taskID string, show bool) (*Agent, error) {
 	if t == nil {
 		return nil, fmt.Errorf("no task %q", taskID)
 	}
-	st := m.store.Stream(t.Stream)
-	if st == nil {
+	if m.store.Stream(t.Stream) == nil {
 		return nil, fmt.Errorf("task %s has no stream", t.ID)
 	}
-	if fi, err := os.Stat(st.Dir); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("stream dir missing: %s", st.Dir)
+	repos := m.store.TaskRepos(t)
+	for _, r := range repos {
+		if fi, err := os.Stat(r.Path); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("repo folder missing: %s", r.Path)
+		}
 	}
-	a, err := m.store.AddAgent("worker", t.ID, st.Dir)
-	if err != nil {
+	a := &Agent{ID: newUUID(), Role: "worker", Task: t.ID}
+	if len(repos) == 0 {
+		// no repo (e.g. a one-off): a scratch folder of its own
+		a.Dir = filepath.Join(cosHome(), "scratch", t.ID)
+		if err := os.MkdirAll(a.Dir, 0o755); err != nil {
+			return nil, err
+		}
+	} else {
+		pl, err := m.place(a, repos)
+		if err != nil {
+			return nil, err
+		}
+		if pl.waitFor != "" {
+			m.enqueue(t.ID, show, pl.waitFor)
+			return nil, errQueued{pl.waitFor}
+		}
+		a.Repo, a.Dir, a.Worktree, a.Branch, a.Extra, a.Locks = repos[0].ID, pl.dir, pl.worktree, pl.branch, pl.extra, pl.locks
+	}
+	if err := m.store.AddAgentRec(a); err != nil {
 		return nil, err
 	}
+	m.dequeue(t.ID)
 	if _, err := m.openAgent(a, true, show); err != nil {
 		return a, err
 	}
 	return a, nil
+}
+
+// errQueued means the worker waits for a busy folder; it starts by itself.
+type errQueued struct{ repo string }
+
+func (e errQueued) Error() string {
+	return "queued: waiting for " + e.repo + " (another worker uses it in place)"
+}
+
+type waitItem struct {
+	task, repo string
+	show       bool
+	since      time.Time
+}
+
+func (m *model) enqueue(task string, show bool, repo string) {
+	for _, w := range m.waiting {
+		if w.task == task {
+			w.repo = repo
+			return
+		}
+	}
+	m.waiting = append(m.waiting, &waitItem{task: task, repo: repo, show: show, since: time.Now()})
+	m.store.Log("task.wait", task, "waiting for "+repo)
+}
+
+func (m *model) dequeue(task string) {
+	var keep []*waitItem
+	for _, w := range m.waiting {
+		if w.task != task {
+			keep = append(keep, w)
+		}
+	}
+	m.waiting = keep
+}
+
+// waitingFor is the folder a task's worker is queued on, or "".
+func (m *model) waitingFor(task string) string {
+	for _, w := range m.waiting {
+		if w.task == task {
+			return w.repo
+		}
+	}
+	return ""
+}
+
+// startWaiting retries queued workers whose folder is free now.
+func (m *model) startWaiting() {
+	for _, w := range append([]*waitItem(nil), m.waiting...) {
+		t := m.store.Task(w.task)
+		if t == nil || t.Status == "done" || t.Status == "dropped" {
+			m.dequeue(w.task)
+			continue
+		}
+		if a, err := m.startWorker(w.task, false); err == nil && a != nil {
+			m.status = a.Label() + " started on " + w.task + " (" + w.repo + " is free now)"
+		}
+	}
 }
 
 // openAgent shows the agent's pane, starting (fresh) or resuming claude.
@@ -456,8 +540,13 @@ func (m *model) openAgent(a *Agent, fresh, show bool) (*pane, error) {
 	}
 	title, args := m.agentArgs(a, fresh)
 	m.store.SetLastTitle(a.ID, m.claudeName(a))
+	cwd := a.Dir
+	if m.newWorktree(a, fresh) {
+		// Claude creates the worktree itself, from the repo root
+		cwd = m.store.Repo(a.Repo).Root
+	}
 	pw, ph := m.paneSize()
-	p, err := startPaneCmd(&Session{ID: a.ID, Cwd: a.Dir, Title: title}, a.Dir, pw, ph, "claude", args...)
+	p, err := startPaneCmd(&Session{ID: a.ID, Cwd: a.Dir, Title: title}, cwd, pw, ph, "claude", args...)
 	if err != nil {
 		return nil, err
 	}
