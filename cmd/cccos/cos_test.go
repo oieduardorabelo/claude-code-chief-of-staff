@@ -778,3 +778,104 @@ func TestMerge(t *testing.T) {
 		t.Fatal("nothing left to merge")
 	}
 }
+
+func TestArchiving(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	st.AddStream("old", "", "", 2)
+	st.AddStream("busy", "", "", 2)
+	st.AddStream("empty", "", "", 2)
+	t1, _ := st.AddTask("old", "finished long ago", "")
+	t2, _ := st.AddTask("busy", "finished, branch waiting", "")
+	t3, _ := st.AddTask("busy", "still open", "")
+	day := time.Now().Add(-25 * time.Hour)
+	for _, tk := range []*Task{t1, t2} {
+		st.SetTask(tk.ID, "done", "")
+		tk.Updated = day
+	}
+	wt := t.TempDir() // an unmerged worker branch for t2
+	st.AddAgentRec(&Agent{ID: newUUID(), Role: "worker", Task: t2.ID, Dir: wt, Branch: "worktree-x"})
+
+	m.autoArchive()
+	if !st.Task(t1.ID).Archived || !st.Stream("old").Archived {
+		t.Fatal("old finished task and its stream should archive")
+	}
+	if st.Task(t2.ID).Archived || st.Task(t3.ID).Archived || st.Stream("busy").Archived || st.Stream("empty").Archived {
+		t.Fatal("unmerged, open and empty must not archive")
+	}
+	ids := func() string {
+		var s []string
+		for _, r := range m.rows() {
+			s = append(s, r.id())
+		}
+		return strings.Join(s, " ")
+	}
+	if strings.Contains(ids(), "s:old") || strings.Contains(ids(), "t:"+t1.ID) {
+		t.Fatal("archived items should be hidden")
+	}
+	m.showArchived = true
+	if !strings.Contains(ids(), "t:"+t1.ID) {
+		t.Fatal("Z should show archived items")
+	}
+	if msg, _ := st.SetArchived(t1.ID, false); !strings.HasPrefix(msg, "restored") || st.Task(t1.ID).Archived {
+		t.Fatal("restore failed")
+	}
+	txt := boardText((&rpcCtx{store: st, m: &m}).board())
+	if strings.Contains(txt, "old P2") || !strings.Contains(txt, "busy") {
+		t.Fatalf("chief's board should leave archived streams out:\n%s", txt)
+	}
+}
+
+func TestFoldOlderWorkers(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	st.AddStream("s", "", "", 2)
+	tk, _ := st.AddTask("s", "x", "")
+	for i := 0; i < 4; i++ {
+		st.AddAgentRec(&Agent{ID: newUUID(), Role: "worker", Task: tk.ID})
+	}
+	rows := m.agentRows(st.Stream("s"), st.Task(tk.ID))
+	if len(rows) != 2 || rows[0].kind != "more" || rows[0].n != 3 {
+		t.Fatalf("3 older workers should fold: %+v", rows)
+	}
+	m.unfolded[tk.ID] = true
+	if len(m.agentRows(st.Stream("s"), st.Task(tk.ID))) != 4 {
+		t.Fatal("unfolded should show all")
+	}
+}
+
+func TestHiddenSessionsAndInboxExpiry(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	agent := &Agent{ID: newUUID(), Role: "worker"}
+	st.AddAgentRec(agent)
+	m.all = []*Session{{ID: "plain-1"}, {ID: "plain-2"}, {ID: agent.ID}}
+	m.tab = viewSessions
+	m.refilter()
+	if len(m.view) != 2 {
+		t.Fatalf("worker sessions should be hidden: %d", len(m.view))
+	}
+	st.HideSession("plain-1", true)
+	m.refilter()
+	if len(m.view) != 1 || m.view[0].ID != "plain-2" {
+		t.Fatal("z should hide a session")
+	}
+	m.showHidden = true
+	m.refilter()
+	if len(m.view) != 3 {
+		t.Fatal("Z should show everything")
+	}
+
+	old := time.Now().Add(-25 * time.Hour)
+	m.mail = []*message{{ID: 1, From: "x", Text: "fyi", When: old}, {ID: 2, From: "x", Kind: "question", Text: "which?", When: old}}
+	var texts []string
+	for _, it := range m.inbox() {
+		texts = append(texts, it.text)
+	}
+	if strings.Contains(strings.Join(texts, "|"), "fyi") || !strings.Contains(strings.Join(texts, "|"), "which?") {
+		t.Fatalf("old messages expire, questions stay: %v", texts)
+	}
+}

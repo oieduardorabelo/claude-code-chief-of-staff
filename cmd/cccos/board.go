@@ -19,11 +19,12 @@ import (
 const boardDetailH = 6
 
 type brow struct {
-	kind string // chief, stream, repo, task, agent
+	kind string // chief, stream, pm, repo, task, agent, more
 	st   *Stream
 	rp   *Repo
 	t    *Task
 	a    *Agent
+	n    int // for "more": how many older workers are folded
 }
 
 func (r brow) id() string {
@@ -38,6 +39,8 @@ func (r brow) id() string {
 		return "r:" + r.rp.ID
 	case "pm":
 		return "pm:" + r.st.ID
+	case "more":
+		return "more:" + r.t.ID
 	default:
 		return "a:" + r.a.ID
 	}
@@ -55,6 +58,9 @@ func (m *model) rows() []brow {
 		return append(out, m.repoRows()...)
 	}
 	for _, st := range streams {
+		if st.Archived && !m.showArchived {
+			continue
+		}
 		out = append(out, brow{kind: "stream", st: st})
 		if st.Collapsed {
 			continue
@@ -63,12 +69,11 @@ func (m *model) rows() []brow {
 			out = append(out, brow{kind: "pm", st: st, a: pm})
 		}
 		for _, t := range m.store.TasksOf(st.ID) {
-			out = append(out, brow{kind: "task", st: st, t: t})
-			for _, id := range t.Agents {
-				if a := m.store.Agent(id); a != nil {
-					out = append(out, brow{kind: "agent", st: st, t: t, a: a})
-				}
+			if t.Archived && !m.showArchived {
+				continue
 			}
+			out = append(out, brow{kind: "task", st: st, t: t})
+			out = append(out, m.agentRows(st, t)...)
 		}
 	}
 	return out
@@ -167,6 +172,32 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 	case "right", "l":
 		if ok && r.kind == "stream" {
 			m.store.SetCollapsed(r.st.ID, false)
+		}
+
+	case "z":
+		target, on := "", true
+		switch {
+		case ok && (r.kind == "task" || r.kind == "agent" || r.kind == "more") && r.t != nil:
+			target, on = r.t.ID, !r.t.Archived
+		case ok && r.st != nil:
+			target, on = r.st.ID, !r.st.Archived
+		}
+		if target == "" {
+			m.status = "select a task or stream to archive"
+			break
+		}
+		if msg, err := m.store.SetArchived(target, on); err != nil {
+			m.status = err.Error()
+		} else {
+			m.status = msg + " · Z shows archived"
+		}
+
+	case "Z":
+		m.showArchived = !m.showArchived
+		if m.showArchived {
+			m.status = "showing archived · Z hides them"
+		} else {
+			m.status = "archived hidden · Z shows them"
 		}
 
 	case "M":
@@ -287,6 +318,8 @@ func (m *model) boardKey(key, armed string) tea.Cmd {
 			}
 		case "agent", "chief", "pm":
 			m.openOrResume(r.a)
+		case "more":
+			m.unfolded[r.t.ID] = true
 		}
 
 	case " ":
@@ -448,9 +481,17 @@ func (m model) boardView() string {
 			running++
 		}
 	}
-	info := sDim.Render(fmt.Sprintf("  %d streams · %d open tasks · ", len(m.store.Streams), open)) +
-		sBusy.Render(fmt.Sprintf("%d running", running))
-	b.WriteString(m.header(info) + "\n\n")
+	archived := 0
+	for _, t := range m.store.Tasks {
+		if t.Archived {
+			archived++
+		}
+	}
+	parts := []string{sDim.Render(fmt.Sprintf("  %d open", open)), sBusy.Render(fmt.Sprintf(" · %d running", running))}
+	if archived > 0 && !m.showArchived {
+		parts = append(parts, sDim.Render(fmt.Sprintf(" · %d archived (Z)", archived)))
+	}
+	b.WriteString(m.header(parts...) + "\n\n")
 
 	lh := m.bListH()
 	n := 0
@@ -469,7 +510,7 @@ func (m model) boardView() string {
 	b.WriteString(sBorder.Render(strings.Repeat("─", w)) + "\n")
 	b.WriteString(m.boardDetail(w))
 	help := [][2]string{{"↑↓", "move"}, {"enter", "open"}, {"c", "chief"}, {"n", "stream"}, {"a", "task"},
-		{"w", "worker"}, {"m", "message"}, {"r", "rename"}, {"L", "link"}, {"v", "by repo"}, {"space", "status"}}
+		{"w", "worker"}, {"m", "message"}, {"r", "rename"}, {"L", "link"}, {"v", "by repo"}, {"z/Z", "archive/show"}, {"space", "status"}}
 	if m.active != nil {
 		help = append(help, [2]string{"tab", "to pane"}, [2]string{"\\", "hide/show pane"})
 	}
@@ -501,6 +542,12 @@ func (m model) boardRow(r brow, sel bool, w int) string {
 		}
 		left = sDim.Render(arrow) + " " + sBold.Render(r.st.Name) + " " + prioStyle(r.st.Priority)
 		right = sDim.Render(fmt.Sprintf("%d/%d  %s", done, len(ts), m.streamWhere(r.st)))
+		if r.st.Archived {
+			left = sDim.Render(stripANSI(left))
+			right = sDim.Render("archived")
+		}
+	case "more":
+		left = "      " + sDim.Render(fmt.Sprintf("⋯ +%d older workers (enter shows them)", r.n))
 	case "pm":
 		left = "  " + sTitle.Render("▲ "+r.a.Label())
 		if n := len(r.a.Streams); n > 1 {
@@ -525,6 +572,10 @@ func (m model) boardRow(r brow, sel bool, w int) string {
 			left += sDim.Render("  [" + tags + "]")
 		}
 		right = sDim.Render(r.t.Status)
+		if r.t.Archived {
+			left = sDim.Render(stripANSI(left))
+			right = sDim.Render(r.t.Status + ", archived")
+		}
 		if w := m.waitingFor(r.t.ID); w != "" {
 			right = sBusy.Render("⏳ waiting for " + w)
 		}
@@ -650,13 +701,12 @@ func (m *model) repoRows() []brow {
 	repos := append([]*Repo(nil), m.store.Repos...)
 	sort.SliceStable(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	add := func(t *Task) {
+		if t.Archived && !m.showArchived {
+			return
+		}
 		st := m.store.Stream(t.Stream)
 		out = append(out, brow{kind: "task", st: st, t: t})
-		for _, id := range t.Agents {
-			if a := m.store.Agent(id); a != nil {
-				out = append(out, brow{kind: "agent", st: st, t: t, a: a})
-			}
-		}
+		out = append(out, m.agentRows(st, t)...)
 	}
 	for _, rp := range repos {
 		var ts []*Task
@@ -744,4 +794,29 @@ func startErr(err error) string {
 		return "queued: " + q.repo + " is busy; the worker starts by itself when it's free"
 	}
 	return "start failed: " + err.Error()
+}
+
+// agentRows lists a task's workers: the running ones and the latest. Older
+// stopped workers fold into one "+N older" row; enter on it unfolds them.
+func (m *model) agentRows(st *Stream, t *Task) []brow {
+	var all []*Agent
+	for _, id := range t.Agents {
+		if a := m.store.Agent(id); a != nil {
+			all = append(all, a)
+		}
+	}
+	var out []brow
+	folded := 0
+	for i, a := range all {
+		_, running := m.panes[a.ID]
+		if running || i == len(all)-1 || m.unfolded[t.ID] {
+			out = append(out, brow{kind: "agent", st: st, t: t, a: a})
+		} else {
+			folded++
+		}
+	}
+	if folded > 0 {
+		out = append([]brow{{kind: "more", st: st, t: t, n: folded}}, out...)
+	}
+	return out
 }

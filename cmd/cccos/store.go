@@ -26,24 +26,26 @@ type Stream struct {
 	Repos     []string  `json:"repos,omitempty"` // repo ids the stream works in
 	Links     []Link    `json:"links,omitempty"`
 	PM        string    `json:"pm,omitempty"` // agent id of the PM that owns it, if any
-	Priority  int       `json:"priority"`     // 1 high .. 3 low
+	Archived  bool      `json:"archived,omitempty"`
+	Priority  int       `json:"priority"` // 1 high .. 3 low
 	Collapsed bool      `json:"collapsed,omitempty"`
 	Created   time.Time `json:"created"`
 }
 
 type Task struct {
-	ID      string    `json:"id"`
-	Stream  string    `json:"stream"`
-	Title   string    `json:"title"`
-	Brief   string    `json:"brief,omitempty"`
-	Status  string    `json:"status"`
-	Note    string    `json:"note,omitempty"`
-	Agents  []string  `json:"agents,omitempty"`
-	Repos   []string  `json:"repos,omitempty"`   // repo ids; empty = the stream's
-	Request string    `json:"request,omitempty"` // the request it came from
-	Links   []Link    `json:"links,omitempty"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
+	ID       string    `json:"id"`
+	Stream   string    `json:"stream"`
+	Title    string    `json:"title"`
+	Brief    string    `json:"brief,omitempty"`
+	Status   string    `json:"status"`
+	Note     string    `json:"note,omitempty"`
+	Agents   []string  `json:"agents,omitempty"`
+	Repos    []string  `json:"repos,omitempty"`   // repo ids; empty = the stream's
+	Request  string    `json:"request,omitempty"` // the request it came from
+	Archived bool      `json:"archived,omitempty"`
+	Links    []Link    `json:"links,omitempty"`
+	Created  time.Time `json:"created"`
+	Updated  time.Time `json:"updated"`
 }
 
 type Agent struct {
@@ -103,7 +105,8 @@ type Store struct {
 	Tasks    []*Task    `json:"tasks"`
 	Agents   []*Agent   `json:"agents"`
 
-	LessonsSeen time.Time `json:"lessonsSeen,omitempty"` // last visit to the lessons view
+	LessonsSeen time.Time       `json:"lessonsSeen,omitempty"` // last visit to the lessons view
+	Hidden      map[string]bool `json:"hidden,omitempty"`      // Claude sessions hidden from the sessions view
 	dir         string
 }
 

@@ -160,6 +160,8 @@ func (m model) inbox() []inboxItem {
 		prio, icon := 2, sMsg.Render("✉")
 		if msg.Kind == "question" {
 			prio, icon = 0, sNeedYou.Render("?")
+		} else if time.Since(msg.When) > archiveAfter {
+			continue // plain messages expire after a day; questions wait for you
 		}
 		out = append(out, inboxItem{key, msg.When, icon, m.nameOf(msg.From) + ": " + msg.Text, msg.From, prio})
 	}
@@ -175,7 +177,7 @@ func (m model) inbox() []inboxItem {
 		switch {
 		case t.Status == "blocked":
 			out = append(out, inboxItem{key, t.Updated, sRed.Render("⏸"), t.ID + " blocked: " + firstNonEmpty(t.Note, t.Title), pane, 1})
-		case t.Status == "done" && t.Updated.After(m.started):
+		case t.Status == "done" && t.Updated.After(m.started) && time.Since(t.Updated) < archiveAfter:
 			out = append(out, inboxItem{key, t.Updated, sLive.Render("✓"), t.ID + " done: " + firstNonEmpty(t.Note, t.Title), pane, 3})
 		}
 	}

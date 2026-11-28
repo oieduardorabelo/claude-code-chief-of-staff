@@ -31,6 +31,9 @@ func (m *model) refilter() {
 		if m.liveOnly && !s.Live {
 			continue
 		}
+		if !m.showHidden && m.sessionHidden(s) {
+			continue
+		}
 		if m.hereOnly && s.Cwd != m.here {
 			continue
 		}
@@ -160,6 +163,20 @@ func (m *model) sessionsKey(key, armed string) tea.Cmd {
 		if s := m.selected(); s != nil {
 			return m.askAdopt(s)
 		}
+	case "z":
+		if s := m.selected(); s != nil {
+			on := !m.store.Hidden[s.ID]
+			m.store.HideSession(s.ID, on)
+			if on {
+				m.status = "hidden from this list (Claude's transcript is untouched) · Z shows hidden"
+			} else {
+				m.status = "shown again"
+			}
+			m.refilter()
+		}
+	case "Z":
+		m.showHidden = !m.showHidden
+		m.refilter()
 	case "m":
 		if s := m.selected(); s != nil {
 			if _, ok := m.panes[s.ID]; ok || m.store.Agent(s.ID) != nil {
@@ -276,6 +293,17 @@ func (m model) listView() string {
 	hdr := ""
 	info := fmt.Sprintf("  %d/%d shown · %s live · sort: %s", len(m.view), len(m.all),
 		sLive.Render(fmt.Sprint(live)), sortNames[m.sortMode])
+	if !m.showHidden {
+		hidden := 0
+		for _, x := range m.all {
+			if m.sessionHidden(x) {
+				hidden++
+			}
+		}
+		if hidden > 0 {
+			info += fmt.Sprintf(" · %d hidden (Z)", hidden)
+		}
+	}
 	if m.liveOnly {
 		info += " · live only"
 	}
@@ -330,7 +358,7 @@ func (m model) sessionsHelp() string {
 	}
 	items = append(items, [][2]string{
 		{"/", "filter"}, {"s", "sort"}, {"l", "live"}, {"c", "this dir"}, {"p", "preview"},
-		{"r", "rename"}, {"A", "adopt as worker"}, {"y/Y", "copy id/cmd"}, {"R", "reload"}, {"1", "board"}, {"q", "quit"},
+		{"r", "rename"}, {"A", "adopt as worker"}, {"z/Z", "hide/show hidden"}, {"y/Y", "copy id/cmd"}, {"R", "reload"}, {"1", "board"}, {"q", "quit"},
 	}...)
 	return helpLine(m.width, items)
 }
@@ -559,3 +587,12 @@ func stripANSI(s string) string { return ansi.Strip(s) }
 func home() string { h, _ := os.UserHomeDir(); return h }
 
 func hasBin(n string) bool { _, err := exec.LookPath(n); return err == nil }
+
+// sessionHidden: sessions you hid, and cccos's own agents (they are on the
+// board). A session open in a pane always shows.
+func (m *model) sessionHidden(s *Session) bool {
+	if _, open := m.panes[s.ID]; open {
+		return false
+	}
+	return m.store.Hidden[s.ID] || m.store.Agent(s.ID) != nil
+}

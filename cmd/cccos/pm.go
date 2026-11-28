@@ -43,6 +43,10 @@ Rules:
 - Several workers can run at once: in git repos each has its own worktree and branch. Watch for tasks that change
   the same area of a repo and sequence them, or tell the chief.
 - Messages from workers, the chief or the user arrive as "[cccos] Message from ...".
+- Links (ticket keys, URLs) on your streams and tasks are the outside world's view of the work. Keep them current
+  with whatever tracker tools you have (or ask the worker to): status, a comment with the result, the PR or branch.
+  If none of your tools reach that tracker, mention it in report_up so the user knows to update it.
+- archive(target) finished tasks you no longer need on the board (they also archive themselves after a day).
 - learn(scope, text, why) when something is worth keeping for future work in your repos or streams.
 - If a cccos tool says a task or worker isn't yours, leave it: it belongs to another stream.`, a.Label(), strings.Join(names, "; "))
 }

@@ -98,6 +98,8 @@ var chiefTools = []mcpTool{
 		obj(map[string]any{"worker": str("Worker name.")}, "worker")},
 	{"rename", "Rename a worker (also renames its Claude session, so the user finds it in claude --resume), a task or a stream.",
 		obj(map[string]any{"target": str("Worker name, task id or stream id."), "name": str("New name: short, descriptive.")}, "target", "name")},
+	{"archive", "Archive a finished task or stream (hides it from the board, keeps its history), or restore it. Finished tasks archive themselves after a day.",
+		obj(map[string]any{"target": str("Task or stream id."), "restore": map[string]any{"type": "boolean", "description": "true to restore"}}, "target")},
 	{"pm_start", "Start a PM (project manager) for one or more related streams. It plans tasks, runs workers, reviews their work, and reports to you. " +
 		"Start one when a stream has 2+ open tasks or spans 2+ repos. Not for one-offs.",
 		obj(map[string]any{"streams": strList("Stream ids it owns (related streams can share one PM).")}, "streams")},
@@ -328,6 +330,9 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 	case "rename":
 		err := callSocket("rename", map[string]string{"target": a["target"], "name": a["name"]}, &out, t)
 		return out, err
+	case "archive":
+		err := callSocket("archive", map[string]any{"by": agent, "target": a["target"], "restore": a["restore"] == "true"}, &out, t)
+		return out, err
 	case "pm_start":
 		err := callSocket("pm.start", map[string]any{"streams": splitList(a["streams"])}, &out, t)
 		return out, err
@@ -355,7 +360,7 @@ func mcpConfig(cccos, agentID, role string) string {
 // pmTools are the chief's tools a PM needs, plus review and escalation.
 func pmTools() []mcpTool {
 	keep := map[string]bool{"board": true, "task_create": true, "task_update": true, "worker_start": true,
-		"worker_send": true, "worker_peek": true, "worker_stop": true, "link": true, "learn": true, "message": true}
+		"worker_send": true, "worker_peek": true, "worker_stop": true, "link": true, "learn": true, "message": true, "archive": true}
 	var out []mcpTool
 	for _, t := range chiefTools {
 		if keep[t.Name] {

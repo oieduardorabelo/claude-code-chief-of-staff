@@ -359,7 +359,16 @@ func boardText(v boardView) string {
 			fmt.Fprintf(&b, "chief  %s\n", runState(a))
 		}
 	}
+	archived := 0
+	for _, t := range v.Tasks {
+		if t.Archived {
+			archived++
+		}
+	}
 	for _, st := range v.Streams {
+		if st.Archived {
+			continue
+		}
 		goal := ""
 		if st.Goal != "" {
 			goal = " — " + st.Goal
@@ -383,7 +392,7 @@ func boardText(v boardView) string {
 		}
 		b.WriteString("\n")
 		for _, t := range v.Tasks {
-			if t.Stream != st.ID {
+			if t.Stream != st.ID || t.Archived {
 				continue
 			}
 			var extra []string
@@ -436,6 +445,9 @@ func boardText(v boardView) string {
 		if ws := active[r.ID]; len(ws) > 1 {
 			fmt.Fprintf(&b, "! %s has %d active workers: %s\n", r.Name, len(ws), strings.Join(ws, ", "))
 		}
+	}
+	if archived > 0 {
+		fmt.Fprintf(&b, "(%d finished tasks archived and not shown)\n", archived)
 	}
 	if len(v.Requests) > 0 {
 		b.WriteString("requests:\n")

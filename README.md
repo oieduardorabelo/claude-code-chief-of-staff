@@ -108,6 +108,15 @@ A task that touches several repos gets one main folder and the others through Cl
 
 Links work the same in any environment: `cccos` stores them, and workers keep the linked tracker updated with whatever tools they have, for example a Jira or GitHub MCP server at user scope.
 
+## Keeping the views clean
+
+Finished work leaves the board without being deleted:
+
+- A finished task archives itself a day after it's done, unless its worker branch still waits for your merge. A stream archives when all its tasks are archived. `z` archives or restores by hand, `Z` shows archived items, and the log and `cccos export` keep everything.
+- Only the newest worker of a task shows; older stopped ones fold into one `+N older` row.
+- The sessions view hides sessions that are workers or PMs (they're on the board). `z` hides any other session from the list, `Z` shows hidden ones. Claude's transcripts are never deleted or changed; to clean those up, use Claude Code's own `cleanupPeriodDays` setting.
+- In the inbox, done tasks and plain messages disappear after a day. Questions, permission prompts and merges wait for you.
+
 ## Lessons
 
 The team learns as it works. When a worker finds a durable fact (how to run the tests, a gotcha, where something lives) or you correct an agent, it calls `learn`, and every later agent starts with that lesson. The chief also learns your preferences and keeps lessons short and few: at most 30 per scope, merged when they overlap.
@@ -144,6 +153,7 @@ Lessons are added automatically. Review them in view `5`: `e` edit, `E` open in 
 | `space` | change task status |
 | `v` | group the board by stream or by repo |
 | `M M` | merge a finished task's worker branch into your current branch |
+| `z` / `Z` | archive or restore a task or stream / show archived (board); hide a session / show hidden (sessions) |
 | `L` | add a link (ticket key or URL) to a task or stream |
 | `m` | message the selected agent (in the inbox: reply) |
 | `r` | rename (also renames the Claude session) |

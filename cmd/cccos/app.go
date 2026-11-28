@@ -109,16 +109,19 @@ type model struct {
 	queue      map[string][]*message // undelivered messages per recipient session
 	mail       []*message            // messages to the user
 
-	waiting    []*waitItem      // workers queued for a busy folder
-	byRepo     bool             // board grouped by repo instead of stream
-	lessonUndo []lessonChange   // recent lesson edits, for u (undo)
-	lcur2      int              // lessons view cursor
-	newLessons int              // lessons added since you last looked
-	retroAsked map[string]bool  // tasks whose worker was asked for lessons
-	panes      map[string]*pane // claude sessions running inside cccos, by session id
-	active     *pane            // pane shown on the right
-	focusPane  bool             // keys go to the active pane
-	hidePane   bool             // right panel hidden (sessions keep running)
+	waiting      []*waitItem      // workers queued for a busy folder
+	byRepo       bool             // board grouped by repo instead of stream
+	lessonUndo   []lessonChange   // recent lesson edits, for u (undo)
+	lcur2        int              // lessons view cursor
+	newLessons   int              // lessons added since you last looked
+	retroAsked   map[string]bool  // tasks whose worker was asked for lessons
+	showArchived bool             // Z: show archived streams and tasks
+	showHidden   bool             // Z in sessions: show hidden and worker sessions
+	unfolded     map[string]bool  // tasks whose older workers are shown
+	panes        map[string]*pane // claude sessions running inside cccos, by session id
+	active       *pane            // pane shown on the right
+	focusPane    bool             // keys go to the active pane
+	hidePane     bool             // right panel hidden (sessions keep running)
 }
 
 func newModel(st *Store) model {
@@ -134,7 +137,7 @@ func newModel(st *Store) model {
 	return model{loading: true, filter: ti, preview: true, here: here, home: home(), exe: exe,
 		store: st, panes: map[string]*pane{}, live: map[string]*liveState{},
 		seen: map[string]time.Time{}, dismissed: map[string]bool{}, started: time.Now(),
-		queue: map[string][]*message{}, retroAsked: map[string]bool{}}
+		queue: map[string][]*message{}, retroAsked: map[string]bool{}, unfolded: map[string]bool{}}
 }
 
 func loadCmd() tea.Msg {
@@ -230,6 +233,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.refreshLessonCount()
 		m.restPMs()
+		if n := m.autoArchive(); n > 0 {
+			m.bclamp()
+		}
 		m.deliver()
 		m.startWaiting()
 		m.spotTrustDialogs()
@@ -681,13 +687,17 @@ func (m model) tabAt(x int) int {
 	return -1
 }
 
-// header joins the tab line and info, dropping the info when it doesn't fit.
-func (m model) header(info string) string {
-	t := m.tabs()
-	if lipgloss.Width(t)+lipgloss.Width(info) <= m.width {
-		return t + info
+// header joins the tab line and info parts, adding parts in order while
+// they fit, so the most important ones survive a narrow screen.
+func (m model) header(parts ...string) string {
+	out := m.tabs()
+	for _, p := range parts {
+		if lipgloss.Width(out)+lipgloss.Width(p) > m.width {
+			break
+		}
+		out += p
 	}
-	return t
+	return out
 }
 
 // footer is the status line, the ask prompt, or the given help.
