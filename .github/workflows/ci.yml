@@ -24,6 +24,8 @@ jobs:
   wsl:
     runs-on: windows-latest
     steps:
+      # keep the repo's line endings: WSL is Linux
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: Vampire/setup-wsl@v7.2.0
         with:
@@ -36,7 +38,7 @@ jobs:
           set -eu
           uname -a
           grep -i microsoft /proc/version   # really in WSL
-          GOV=$(awk '/^go /{print $2}' go.mod)
+          GOV=$(awk '/^go /{print $2}' go.mod | tr -d '\r')
           mkdir -p ~/sdk
           curl -fsSL "https://go.dev/dl/go${GOV}.linux-amd64.tar.gz" | tar -C ~/sdk -xz
           export PATH="$HOME/sdk/go/bin:$PATH"
