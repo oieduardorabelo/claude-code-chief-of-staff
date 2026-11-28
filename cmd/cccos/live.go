@@ -133,6 +133,10 @@ func (m model) inbox() []inboxItem {
 			out = append(out, inboxItem{"live:" + id, ls.Since, sLive.Render("○"), label(id) + " finished its turn, waiting for input", id, 2})
 		}
 	}
+	if m.newLessons > 0 {
+		out = append(out, inboxItem{"lessons", time.Now(), sMsg.Render("📘"),
+			fmt.Sprintf("%d new lessons since you last looked · enter to review", m.newLessons), "", 4})
+	}
 	for _, msg := range m.mail {
 		key := fmt.Sprintf("mail:%d", msg.ID)
 		if m.dismissed[key] {
@@ -198,6 +202,10 @@ func (m *model) inboxKey(key string) tea.Cmd {
 	case "enter":
 		if m.icur < len(items) {
 			it := items[m.icur]
+			if it.key == "lessons" {
+				m.openLessons()
+				break
+			}
 			if it.pane == "" {
 				m.status = "nothing to open for this item"
 				break
@@ -214,6 +222,11 @@ func (m *model) inboxKey(key string) tea.Cmd {
 			}
 		}
 	case "d":
+		if m.icur < len(items) && items[m.icur].key == "lessons" {
+			m.store.SetLessonsSeen(time.Now())
+			m.refreshLessonCount()
+			break
+		}
 		if m.icur < len(items) {
 			it := items[m.icur]
 			if strings.HasPrefix(it.key, "live:") {

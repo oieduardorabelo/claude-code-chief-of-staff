@@ -93,7 +93,9 @@ type Store struct {
 	Streams  []*Stream  `json:"streams"`
 	Tasks    []*Task    `json:"tasks"`
 	Agents   []*Agent   `json:"agents"`
-	dir      string
+
+	LessonsSeen time.Time `json:"lessonsSeen,omitempty"` // last visit to the lessons view
+	dir         string
 }
 
 func cosHome() string {

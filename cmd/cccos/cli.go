@@ -28,6 +28,8 @@ const usage = `cccos — Claude Code Chief of Staff
   cccos msg <to> <text> [-from F]       message an agent (chief, w-1a2b, user)
   cccos adopt <session id> [task]       make a past session a worker (no task = new)
   cccos rename <target> <name>          worker, task, stream or session; synced to Claude
+  cccos learn <scope> <text> [-why W]  keep a lesson: user, repo:<name>, stream:<id>, role:<name>
+  cccos lessons [scope]                 list lessons (ids, source, date)
   cccos export [-o file] [-days N]      board and journal as markdown
   cccos sessions                        list all Claude sessions
 
@@ -73,6 +75,10 @@ func main() {
 		err = cmdRename(os.Args[2:])
 	case "request":
 		err = cmdRequest(os.Args[2:])
+	case "learn":
+		err = cmdLearn(os.Args[2:])
+	case "lessons":
+		err = cmdLessons(os.Args[2:])
 	case "link":
 		err = cmdLink(os.Args[2:])
 	case "sessions", "list", "-list":

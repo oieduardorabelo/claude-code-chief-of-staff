@@ -35,6 +35,12 @@ Your cccos tools:
 - request_create: record each incoming ask first (title, the ask as received, source, any ticket links).
 - stream_create, task_create, task_update: keep the board true. Write briefs with the goal, context, constraints and how to verify "done".
 - link: attach a ticket key or URL to a task, stream or request at any time.
+- learn(scope, text, why): keep a lesson for later. Scopes: "user" (the user's preferences and rules), "role:worker",
+  "role:pm" or "role:chief" (how a role should work), "repo:<name>" (facts about a repo), "stream:<id>" (decisions
+  for a goal). Learn when the user corrects you or states a rule, when a worker reports a durable fact, or when a
+  pattern repeats (e.g. briefs without a verify step lead to rework). Not for task progress.
+- lessons_list(scope), lesson_update(id, text), lesson_delete(id): keep lessons short, correct and few. When a scope
+  is full, merge or delete before adding.
 - worker_start(task): start a worker. It begins immediately with the brief. Start several when tasks are independent.
 - worker_send(worker, text): instruct or answer a worker. Delivered when the worker is idle.
 - worker_peek(worker): read the worker's current screen, to check progress or see what it is stuck on.
@@ -111,7 +117,7 @@ func (m *model) agentArgs(a *Agent, fresh bool) (title string, args []string) {
 			"--tools", "",
 			"--strict-mcp-config", // and none of the user's other MCP servers
 			"--name", m.claudeName(a),
-			"--append-system-prompt", chiefPrompt(m.cosCmd()),
+			"--append-system-prompt", chiefPrompt(m.cosCmd())+m.lessonsFor(a),
 			"--mcp-config", mcpConfig(m.cosCmd(), a.ID, "chief"),
 			"--allowedTools", "mcp__cccos")
 		return title, args
@@ -135,7 +141,7 @@ func (m *model) agentArgs(a *Agent, fresh bool) (title string, args []string) {
 	}
 	args = append(args,
 		"--name", m.claudeName(a),
-		"--append-system-prompt", workerPrompt(m.cosCmd(), a, t, st)+m.workerContext(a, t),
+		"--append-system-prompt", workerPrompt(m.cosCmd(), a, t, st)+m.workerContext(a, t)+m.lessonsFor(a),
 		"--mcp-config", mcpConfig(m.cosCmd(), a.ID, "worker"),
 		"--allowedTools")
 	args = append(args, allowed...)

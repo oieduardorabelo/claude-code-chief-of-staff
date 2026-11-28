@@ -42,6 +42,9 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if t == viewLog {
 				m.events = readEvents(2000)
 			}
+			if t == viewLessons {
+				m.openLessons()
+			}
 			return m, nil
 		}
 	}

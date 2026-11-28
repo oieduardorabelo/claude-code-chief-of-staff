@@ -440,3 +440,73 @@ func TestBoardViewsShowModel(t *testing.T) {
 		t.Fatalf("a task touching 2 repos should be listed under both, got %d", n)
 	}
 }
+
+func TestLessons(t *testing.T) {
+	cd := tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	repoDir := t.TempDir()
+	st.AddStreamRepos("auth", []string{repoDir}, "", 1, nil)
+	tk, _ := st.AddTask("auth", "x", "")
+	w := &Agent{ID: newUUID(), Role: "worker", Task: tk.ID}
+	st.AddAgentRec(w)
+	r := st.Repos[0]
+
+	// Claude's folder for the repo, with a memory of its own that must survive
+	mem := filepath.Join(claudeProjectDir(r.Path), "memory")
+	if !strings.HasPrefix(mem, filepath.Join(cd, "projects", "-")) || strings.ContainsAny(filepath.Base(filepath.Dir(mem)), "/._") {
+		t.Fatalf("project dir encoding: %s", mem)
+	}
+	os.MkdirAll(mem, 0o755)
+	os.WriteFile(filepath.Join(mem, "MEMORY.md"), []byte("- [Mine](mine.md) — my own note\n"), 0o644)
+
+	scope, err := m.resolveScope(w.ID, "repo", "")
+	if err != nil || scope != "repo:"+r.ID {
+		t.Fatalf("worker repo scope: %q %v", scope, err)
+	}
+	if s, _ := m.resolveScope(w.ID, "stream", ""); s != "stream:auth" {
+		t.Fatalf("worker stream scope: %q", s)
+	}
+	l, _, err := m.Learn(scope, "Run tests with make test, not npm test.", "npm test skips the e2e suite", "t1 w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, _ := os.ReadFile(filepath.Join(mem, "MEMORY.md"))
+	if !strings.Contains(string(idx), "my own note") || !strings.Contains(string(idx), "(cccos-"+l.ID+".md)") {
+		t.Fatalf("MEMORY.md must keep the user's line and add ours:\n%s", idx)
+	}
+	if _, msg, _ := m.Learn(scope, "run tests with make test, not npm test", "", "x"); !strings.HasPrefix(msg, "already known") {
+		t.Fatalf("duplicate not caught: %q", msg)
+	}
+	m.Learn("user", "No git commands unless asked.", "", "user")
+	m.Learn("role:chief", "Always ask before more than 3 workers.", "", "user")
+
+	got := m.lessonsFor(w)
+	if !strings.Contains(got, "make test") || !strings.Contains(got, "No git commands") || strings.Contains(got, "more than 3 workers") {
+		t.Fatalf("worker lessons wrong:\n%s", got)
+	}
+	chief := &Agent{ID: newUUID(), Role: "chief"}
+	if c := m.lessonsFor(chief); !strings.Contains(c, "more than 3 workers") || strings.Contains(c, "make test") {
+		t.Fatalf("chief lessons wrong:\n%s", c)
+	}
+
+	if err := m.UpdateLesson(l.ID, "Run tests with make test."); err != nil || !strings.Contains(m.findLesson(l.ID).Text, "make test.") {
+		t.Fatal("update failed")
+	}
+	m.DeleteLesson(l.ID)
+	if idx, _ := os.ReadFile(filepath.Join(mem, "MEMORY.md")); strings.Contains(string(idx), "cccos-"+l.ID) || !strings.Contains(string(idx), "my own note") {
+		t.Fatalf("delete should remove only our line:\n%s", idx)
+	}
+	if _, err := m.UndoLesson(); err != nil || m.findLesson(l.ID) == nil {
+		t.Fatal("undo should bring the lesson back")
+	}
+	if _, err := m.PromoteLesson(l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if md, _ := os.ReadFile(filepath.Join(r.Path, "CLAUDE.md")); !strings.Contains(string(md), "make test") {
+		t.Fatal("promote should write CLAUDE.md")
+	}
+	if !strings.Contains(m.listLessonsText(""), l.ID) {
+		t.Fatal("list should show the lesson")
+	}
+}

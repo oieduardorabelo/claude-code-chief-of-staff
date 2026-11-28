@@ -96,9 +96,24 @@ A task that touches several repos gets one main folder and the others through Cl
 
 Links work the same in any environment: `cccos` stores them, and workers keep the linked tracker updated with whatever tools they have, for example a Jira or GitHub MCP server at user scope.
 
+## Lessons
+
+The team learns as it works. When a worker finds a durable fact (how to run the tests, a gotcha, where something lives) or you correct an agent, it calls `learn`, and every later agent starts with that lesson. The chief also learns your preferences and keeps lessons short and few: at most 30 per scope, merged when they overlap.
+
+| scope | for | stored in |
+|---|---|---|
+| you | your preferences and rules | `~/.cccos/lessons/user/` |
+| repo | facts about a repo | Claude's own project memory for that repo (`~/.claude/projects/<repo>/memory/cccos-*.md`) |
+| stream | decisions for one goal | `~/.cccos/lessons/stream-<id>/` |
+| role | how the chief, PMs or workers should work | `~/.cccos/lessons/role-<name>/` |
+
+Repo lessons go into Claude's memory on purpose: plain `claude` in that repo knows them too, even without `cccos`, and nothing is written into the repo. `cccos` only touches its own `cccos-*` files and its own lines in `MEMORY.md`.
+
+Lessons are added automatically. Review them in view `5`: `e` edit, `E` open in `$EDITOR`, `d` delete, `u` undo, `a` add. `p p` copies a repo lesson into the repo's `CLAUDE.md`, for facts your whole team should share; that is the only way a lesson reaches a repo, and it's always your action. The inbox shows one `📘` digest for new lessons instead of one item each. The files are plain markdown, so you can also edit them in any editor.
+
 ## Views and keys
 
-`1` board · `2` sessions · `3` inbox · `4` log, or click a tab in the header
+`1` board · `2` sessions · `3` inbox · `4` log · `5` lessons, or click a tab in the header
 
 | key | does |
 |---|---|
@@ -137,6 +152,8 @@ cccos worker start <task>              start a worker (cockpit must be running)
 cccos msg <to> <text>                  message chief, a worker, or user
 cccos adopt <session id> [task]        make a past Claude session a worker
 cccos rename <worker|task|stream|session> <name>
+cccos learn <scope> <text> [-why W]    keep a lesson (user, repo:<name>, stream:<id>, role:<name>)
+cccos lessons [scope]                  list lessons
 cccos export [-o file] [-days N]       board and journal as markdown
 cccos sessions                         list all Claude sessions
 ```
@@ -147,7 +164,7 @@ cccos sessions                         list all Claude sessions
 
 - `cccos` is the cockpit. It runs each Claude session on its own pseudo-terminal and draws it with the [charmbracelet/x/vt](https://github.com/charmbracelet/x) terminal emulator, so it behaves the same in Ghostty, iTerm2, Terminal.app or anything else.
 - `cccos hook` receives [Claude Code hooks](https://code.claude.com/docs/en/hooks) for prompts, tool calls, stops and permission requests, and turns them into live states and inbox items.
-- `cccos mcp` is the MCP server each agent gets. Workers have `report`, `ask_chief`, `message`, `board`, `link`. The chief also has `request_create`, `stream_create`, `task_create`, `task_update`, `worker_start`, `worker_send`, `worker_peek`, `worker_stop`, `link`, `rename` and `ask_user`.
+- `cccos mcp` is the MCP server each agent gets. Workers have `report`, `ask_chief`, `message`, `board`, `link`, `learn`. The chief also has `request_create`, `stream_create`, `task_create`, `task_update`, `worker_start`, `worker_send`, `worker_peek`, `worker_stop`, `link`, `learn`, `lessons_list`, `lesson_update`, `lesson_delete`, `rename` and `ask_user`.
 - The CLI and the hooks talk to the running cockpit over a unix socket (`~/.cccos/cccos.sock`).
 
 State lives in `~/.cccos`, or wherever `CCCOS_HOME` points. `state.json` holds the board and `events.jsonl` the journal.

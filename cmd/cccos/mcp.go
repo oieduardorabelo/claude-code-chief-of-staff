@@ -49,6 +49,10 @@ var workerTools = []mcpTool{
 		"It is typed into their conversation when they are idle.",
 		obj(map[string]any{"to": str(`"chief", "user", or an agent name like w-1a2b`), "text": str("The message.")}, "to", "text")},
 	{"board", "Show the whole cccos board: streams, tasks, statuses and agents.", obj(map[string]any{})},
+	{"learn", "Keep a lesson for future work: a durable fact others would hit again (how to build or test, a gotcha, where something lives, a rule the user gave). Not task progress.",
+		obj(map[string]any{"text": str("The lesson, one or two plain sentences."), "why": str("What happened that taught it (evidence)."),
+			"scope": map[string]any{"type": "string", "enum": []string{"repo", "stream", "user"}, "description": "repo (default): facts about the repo; stream: decisions for this goal; user: the user's preferences"},
+			"repo":  str("Repo name, if your task touches several.")}, "text")},
 	{"link", "Attach a link to your task: a ticket key, a PR or issue URL. Use it when you create a PR or ticket for your task.",
 		obj(map[string]any{"ref": str("Ticket key or URL."), "label": str("Optional label, e.g. 'PR'.")}, "ref")},
 }
@@ -73,6 +77,11 @@ var chiefTools = []mcpTool{
 			"repos":   strList("Repos this task touches, if not the stream's (folders or repo ids). A worker gets all of them."),
 			"request": str("Request id (from request_create) this task comes from."),
 			"links":   strList("Ticket keys or URLs for this task.")}, "stream", "title", "brief")},
+	{"learn", "Keep a lesson. scope: user | role:worker | role:pm | role:chief | repo:<name> | stream:<id>.",
+		obj(map[string]any{"scope": str("Where it applies."), "text": str("The lesson, one or two plain sentences."), "why": str("Evidence: what happened.")}, "scope", "text")},
+	{"lessons_list", "List lessons in a scope (or all scopes if empty), with ids.", obj(map[string]any{"scope": str("Scope, or empty for all.")})},
+	{"lesson_update", "Rewrite a lesson (e.g. to merge two into one).", obj(map[string]any{"id": str("Lesson id."), "text": str("New text.")}, "id", "text")},
+	{"lesson_delete", "Delete a lesson that is wrong, outdated or merged into another.", obj(map[string]any{"id": str("Lesson id.")}, "id")},
 	{"link", "Attach a link (ticket key, issue/PR URL, thread) to a task, stream or request, e.g. after a ticket is created.",
 		obj(map[string]any{"target": str("Task, stream or request id."), "ref": str("Ticket key or URL."), "label": str("Optional label.")}, "target", "ref")},
 	{"task_update", "Change a task's status and/or note.",
@@ -217,6 +226,10 @@ func mcpCall(agent, tool string, a map[string]string) (string, error) {
 			return "", err
 		}
 		return "linked " + a["ref"] + " to " + target, nil
+	case "learn":
+		var out string
+		err := callSocket("learn", map[string]string{"agent": agent, "scope": a["scope"], "repo": a["repo"], "text": a["text"], "why": a["why"]}, &out, t)
+		return out, err
 	}
 	return "", fmt.Errorf("unknown tool %s", tool)
 }
@@ -288,6 +301,18 @@ func chiefCall(agent, tool string, a map[string]string) (string, error) {
 		return out, err
 	case "worker_stop":
 		err := callSocket("worker.stop", map[string]string{"worker": a["worker"]}, &out, t)
+		return out, err
+	case "learn":
+		err := callSocket("learn", map[string]string{"agent": agent, "scope": a["scope"], "text": a["text"], "why": a["why"]}, &out, t)
+		return out, err
+	case "lessons_list":
+		err := callSocket("lessons.list", map[string]string{"scope": a["scope"]}, &out, t)
+		return out, err
+	case "lesson_update":
+		err := callSocket("lesson.update", map[string]string{"id": a["id"], "text": a["text"]}, &out, t)
+		return out, err
+	case "lesson_delete":
+		err := callSocket("lesson.delete", map[string]string{"id": a["id"]}, &out, t)
 		return out, err
 	case "rename":
 		err := callSocket("rename", map[string]string{"target": a["target"], "name": a["name"]}, &out, t)

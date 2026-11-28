@@ -53,6 +53,7 @@ const (
 	viewSessions
 	viewInbox
 	viewLog
+	viewLessons
 )
 
 // ---------- model ----------
@@ -108,12 +109,15 @@ type model struct {
 	queue      map[string][]*message // undelivered messages per recipient session
 	mail       []*message            // messages to the user
 
-	waiting   []*waitItem      // workers queued for a busy folder
-	byRepo    bool             // board grouped by repo instead of stream
-	panes     map[string]*pane // claude sessions running inside cccos, by session id
-	active    *pane            // pane shown on the right
-	focusPane bool             // keys go to the active pane
-	hidePane  bool             // right panel hidden (sessions keep running)
+	waiting    []*waitItem      // workers queued for a busy folder
+	byRepo     bool             // board grouped by repo instead of stream
+	lessonUndo []lessonChange   // recent lesson edits, for u (undo)
+	lcur2      int              // lessons view cursor
+	newLessons int              // lessons added since you last looked
+	panes      map[string]*pane // claude sessions running inside cccos, by session id
+	active     *pane            // pane shown on the right
+	focusPane  bool             // keys go to the active pane
+	hidePane   bool             // right panel hidden (sessions keep running)
 }
 
 func newModel(st *Store) model {
@@ -200,7 +204,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refilter()
 		return m, nil
 
+	case editorDoneMsg:
+		if msg.err != nil {
+			m.status = "editor: " + msg.err.Error()
+		}
+		m.refreshLessonCount()
+		return m, nil
+
 	case tickMsg:
+		m.refreshLessonCount()
 		m.deliver()
 		m.startWaiting()
 		m.spotTrustDialogs()
@@ -277,6 +289,9 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.tab = viewLog
 		m.events = readEvents(2000)
 		return m, nil
+	case "5":
+		m.openLessons()
+		return m, nil
 	case "tab", "ctrl+]":
 		if m.active != nil {
 			m.focusPane = true
@@ -299,6 +314,8 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd = m.inboxKey(key)
 	case viewLog:
 		cmd = m.logKey(key)
+	case viewLessons:
+		cmd = m.lessonsKey(key, armed)
 	default:
 		cmd = m.sessionsKey(key, armed)
 	}
@@ -413,6 +430,9 @@ Rules:
       (the chief coordinates all workers and escalates to the user when needed)
     message(to, text): talk to another agent, the chief, or the user
     board(): see all streams, tasks and agents
+- learn(text, why, scope): keep a lesson for future workers when you find a durable fact others would hit again:
+      how to build or test, a gotcha, where something lives, a rule the user gave you. Scope "repo" (default; add
+      repo=<name> if your task has several), "stream", or "user" for the user's preferences. Not for task progress.
 - After report(blocked), ask_chief or report(done), stop and wait: answers and new
   instructions arrive as messages starting with "[cccos] Message from ...".
 - Messages from the user or the chief take priority over your original plan.
@@ -573,6 +593,8 @@ func (m model) View() string {
 		left = m.inboxView()
 	case viewLog:
 		left = m.logView()
+	case viewLessons:
+		left = m.lessonsView()
 	default:
 		left = m.listView()
 	}
@@ -623,7 +645,9 @@ func (m model) tabs() string {
 	return sTitle.Render("cccos") + "  " + strings.Join(parts, sDim.Render(" │ "))
 }
 
-func (m model) tabNames() []string { return []string{"1 board", "2 sessions", "3 inbox", "4 log"} }
+func (m model) tabNames() []string {
+	return []string{"1 board", "2 sessions", "3 inbox", "4 log", "5 lessons"}
+}
 
 // tabAt is the view tab under column x of the header line, or -1.
 func (m model) tabAt(x int) int {
@@ -723,4 +747,11 @@ func helpLine(w int, items [][2]string) string {
 		parts = append(parts, p)
 	}
 	return strings.Join(parts, sDim.Render(" · "))
+}
+
+// openLessons shows the lessons view and marks lessons as seen.
+func (m *model) openLessons() {
+	m.tab = viewLessons
+	m.store.SetLessonsSeen(time.Now())
+	m.refreshLessonCount()
 }
