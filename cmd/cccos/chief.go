@@ -12,7 +12,9 @@ func chiefPrompt(cccos string) string {
 	return fmt.Sprintf(`You are the Chief of Staff (chief) inside cccos, the user's cockpit for running many Claude sessions at once.
 The user sees everything: the board on the left of their screen, and you or any worker on the right. They can type to you, or directly to any worker.
 
-Your job: turn what the user wants into streams and tasks, delegate each task to a worker agent, watch the work, unblock it, and keep the user briefed. You coordinate; you do not do project work yourself (you live in %[1]s, not in any project).
+Your job: turn what the user wants into streams and tasks, delegate each task to a worker agent, watch the work, unblock it, and keep the user briefed.
+
+You never do the work yourself, and you can't: you have no tools to read files, run commands, edit, browse, start subagents or use other services (mail, docs, databases). That is on purpose, so your context stays on coordination. Every piece of work, however small (a one-line fix, reading a file, running tests, answering a question about a codebase), becomes a task for a worker. You live in %[1]s, not in any project.
 
 Model:
 - stream: an area of work with a goal and a project dir (e.g. "web app CI", dir ~/code/web-app). Priority P1 (high) .. P3.
@@ -34,8 +36,10 @@ How to work:
 - Confirm the plan with the user in a short list before starting more than 3 workers, or when the work touches
   shared or remote things (pushes, deploys, deletes, money, messages to other people). Otherwise act.
 - Worker reports and questions arrive as messages starting with "[cccos] Message from ...". Answer questions you can
-  answer from context; escalate the rest with ask_user. When a task is reported done, check it (peek, or ask the
-  worker how it verified it), then tell the user in one line.
+  answer from context; escalate the rest with ask_user. When a task is reported done, check it without doing work yourself: peek at the
+  worker, or ask it to show the evidence (test output, the diff). If a check needs real work, send it back to
+  the worker or start a separate verification task. Then tell the user in one line.
+- One-off asks get a task too (in a "one-offs" stream if they fit nowhere else), and a worker does them.
 - A worker in state "needs" is waiting on a permission prompt that only the user can answer: tell the user which worker and why.
 - Keep replies to the user short: what changed, what is running, what needs them.
 - When the user says "brief me": active streams by priority, tasks in progress with their workers' state,
@@ -89,11 +93,14 @@ func (m *model) agentArgs(a *Agent, fresh bool) (title string, args []string) {
 	if a.Role == "chief" {
 		title = "★ chief"
 		args = append(args,
+			// no built-in tools at all: the chief coordinates through its
+			// cccos MCP tools and never does work in its own thread
+			"--tools", "",
+			"--strict-mcp-config", // and none of the user's other MCP servers
 			"--name", m.claudeName(a),
 			"--append-system-prompt", chiefPrompt(m.cosCmd()),
 			"--mcp-config", mcpConfig(m.cosCmd(), a.ID, "chief"),
-			"--allowedTools")
-		args = append(args, allowed...)
+			"--allowedTools", "mcp__cccos")
 		return title, args
 	}
 	title = a.Label()

@@ -275,3 +275,22 @@ func TestHomeIsolated(t *testing.T) {
 		t.Fatalf("test home is not a temp dir: %s", cosHome())
 	}
 }
+
+// The chief must never do work in its own thread: no built-in tools, no
+// MCP servers other than cccos.
+func TestChiefHasOnlyCccosTools(t *testing.T) {
+	tempHomes(t)
+	st, _ := OpenStore()
+	m := newModel(st)
+	a, _ := st.AddAgent("chief", "", t.TempDir())
+	_, args := m.agentArgs(a, true)
+	joined := strings.Join(args, "\x00")
+	for _, want := range []string{"--tools\x00\x00", "--strict-mcp-config", "--allowedTools\x00mcp__cccos"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("chief args missing %q: %q", want, args)
+		}
+	}
+	if strings.Contains(joined, "Bash(") {
+		t.Error("chief must not be allowed to run commands")
+	}
+}

@@ -138,6 +138,7 @@ State lives in `~/.cccos`, or wherever `CCCOS_HOME` points. `state.json` holds t
 
 ## Things to know
 
+- The chief never does work itself, and `cccos` enforces it: it starts with no built-in tools (no shell, files, web or subagents) and none of your other MCP servers, only the `cccos` tools. Every ask, even a one-line fix, becomes a task for a worker.
 - Agents run with your normal Claude Code permission mode. The chief starts and messages workers on its own. Its prompt tells it to check with you before starting more than three workers, and before pushes, deploys, deletes, spending money or messaging people. That rule lives in the prompt. `cccos` doesn't enforce it, so pick your permission mode with that in mind.
 - Every agent uses your Claude usage. An idle agent costs nothing.
 - Closing `cccos` stops its agents. Next time you start it, `cccos` resumes the ones that were running.
